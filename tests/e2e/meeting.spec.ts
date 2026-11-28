@@ -302,3 +302,13 @@ test('узкий экран: содержание в выдвижной пане
   await expect(page.locator('[aria-label="Идущие встречи"] .live-row')).toBeVisible();
   expect(await noHScroll(page)).toBe(true);
 });
+
+test('кривой адрес от сканера даёт 400 и не роняет сервер', async ({ request }) => {
+  const http = await import('node:http');
+  // Сырые пути: fetch/Playwright нормализуют их до отправки.
+  const raw = (path: string) => new Promise<number>((ok, err) =>
+    http.get({ host: 'localhost', port: 3199, path }, (r) => { r.resume(); ok(r.statusCode!); }).on('error', err));
+  expect(await raw('//%2e%2e%2f%2eenv')).toBe(400);
+  expect(await raw('/%E0%A4%A')).toBe(400);
+  expect((await request.get('/api/me')).ok()).toBe(true);
+});

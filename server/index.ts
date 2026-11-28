@@ -385,12 +385,14 @@ function staticFiles(req: http.IncomingMessage, res: http.ServerResponse, url: U
 /* ---------- Запуск ---------- */
 
 const server = http.createServer(async (req, res) => {
-  const url = new URL(req.url ?? '/', 'http://x');
   try {
+    // Разбор адреса внутри try: кривой путь от сканера (`//%2e%2e%2f.env`) иначе роняет весь процесс.
+    const url = new URL(req.url ?? '/', 'http://x');
     if (url.pathname.startsWith('/api/')) await api(req, res, url);
     else staticFiles(req, res, url);
   } catch (e) {
     if (e instanceof HttpError) return send(res, e.status, { error: e.message });
+    if (e instanceof URIError || (e as { code?: string }).code === 'ERR_INVALID_URL') return send(res, 400, 'Неверный адрес');
     console.error(e);
     if (!res.headersSent) send(res, 500, { error: 'Внутренняя ошибка сервера' });
   }
