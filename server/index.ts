@@ -15,6 +15,8 @@ import * as store from './store.ts';
 const PORT = Number(process.env.PORT ?? 3000);
 const HOST = process.env.HOST ?? '0.0.0.0';
 const PUBLIC_URL = process.env.PUBLIC_URL?.replace(/\/+$/, '');
+// За HTTPS-доменом cookie ведущего не должна уходить по http; в локальной сети (http) флаг сломал бы вход.
+const SECURE = PUBLIC_URL?.startsWith('https://') ? '; Secure' : '';
 const DIST = path.join(store.ROOT, 'dist');
 const PROD = process.env.NODE_ENV === 'production';
 
@@ -179,11 +181,11 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
       }
       loginFails.delete(ip);
       const exp = String(Date.now() + 30 * 864e5);
-      return send(res, 200, { leader: true }, { 'set-cookie': `vs_auth=${exp}.${sign(exp)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${30 * 86400}` });
+      return send(res, 200, { leader: true }, { 'set-cookie': `vs_auth=${exp}.${sign(exp)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${30 * 86400}${SECURE}` });
     }
 
     case 'POST /logout':
-      return send(res, 200, { leader: false }, { 'set-cookie': 'vs_auth=; Path=/; Max-Age=0' });
+      return send(res, 200, { leader: false }, { 'set-cookie': `vs_auth=; Path=/; Max-Age=0${SECURE}` });
 
     case 'GET /meetings':
       requireLeader(req);

@@ -1,0 +1,8 @@
+# Блок для /etc/caddy/Caddyfile на сервере 206.81.29.175.
+vstrecha.achimari.top {
+    # /api/live/*/stream — Server-Sent Events. Сжатие заставило бы Caddy буферизовать поток,
+    # и экран с телефонами перестали бы получать обновления вовремя.
+    @compressible not path /api/live/*/stream
+    encode @compressible zstd gzip
+    reverse_proxy localhost:3003
+}

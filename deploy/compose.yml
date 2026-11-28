@@ -1,0 +1,31 @@
+# Копия /opt/vstrecha/compose.yml на сервере 206.81.29.175 (ставится вручную, см. deploy/README.md).
+services:
+  vstrecha:
+    # Сервер запускает TypeScript напрямую — нужен только node, без сборки образа.
+    image: node:24-bookworm-slim
+    container_name: vstrecha
+    restart: unless-stopped
+    user: "1000:1000"
+    working_dir: /app
+    command: node server/index.ts
+    volumes:
+      - ./current:/app:ro
+      - ./data:/data
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      HOST: "0.0.0.0"
+      DATA_DIR: /data
+      PUBLIC_URL: https://vstrecha.achimari.top
+    ports:
+      # Только loopback: TLS и домен — у Caddy. UFW на этом сервере выключен.
+      - "127.0.0.1:3003:3000"
+    # ponytail: 192M на сервере с 961M и тремя другими приложениями; поднять, если упрётся.
+    mem_limit: 192m
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/me').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 5

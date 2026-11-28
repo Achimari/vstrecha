@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Копия /usr/local/sbin/vstrecha-deploy. Принудительная команда ключа GitHub Actions:
+# принимает tar.gz релиза на stdin, проверяет его, сохраняет данные и перезапускает контейнер.
+set -Eeuo pipefail
+
+app=/opt/vstrecha
+staging="$(mktemp -d "$app/.staging-XXXXXX")"
+trap 'rm -rf "$staging"' EXIT
+
+tar -xz -C "$staging"
+
+# Never publish a half-built payload over a working release.
+[[ -s "$staging/dist/index.html" ]]  || { echo "refusing: payload has no dist/index.html" >&2; exit 1; }
+[[ -s "$staging/server/index.ts" ]]  || { echo "refusing: payload has no server/index.ts" >&2; exit 1; }
+[[ -d "$staging/node_modules/zod" ]] || { echo "refusing: payload has no production node_modules" >&2; exit 1; }
+compgen -G "$staging/content/meetings/*.json" >/dev/null || { echo "refusing: payload has no content/meetings" >&2; exit 1; }
+
+echo "==> Backing up data"
+# Встречи, сессии, загрузки и пароль живут в data/ — копия перед каждым релизом, хранятся последние 5.
+mkdir -p "$app/backups"; chmod 700 "$app/backups"
+tar -cz -C "$app" data > "$app/backups/data-$(date -u +%Y%m%dT%H%M%SZ).tar.gz"
+ls -t "$app/backups"/data-*.tar.gz | tail -n +6 | xargs -r rm -f
+
+rsync -a --delete "$staging"/ "$app/current"/
+cd "$app"
+
+echo "==> Restarting"
+# --force-recreate is required: the release is a bind mount, so plain `up -d`
+# is a no-op when only files changed and the old code would keep running.
+docker compose --project-name vstrecha up -d --force-recreate --wait --wait-timeout 120 vstrecha 2>&1 | tail -3
+
+echo "deployed $(find "$app/current" -type f -not -path '*/node_modules/*' | wc -l) files; container started $(docker inspect vstrecha --format '{{.State.StartedAt}}')"
