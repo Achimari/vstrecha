@@ -1,0 +1,43 @@
+// Заголовок секции с «линейкой главы»: отрывки из meeting.outline на шкале стихов, текущий подсвечен.
+// Основные мысли не показываются — их раскрывает ведущий позже.
+import { useState } from 'react';
+import { parseRange } from '../stage/fit.ts';
+import type { VisualCtx, VisualDef } from './types.ts';
+
+function Screen({ block, props, meta }: VisualCtx) {
+  const segs = meta.outline.map((o) => parseRange(o.ref)).filter(Boolean) as { chapter: number; from: number; to: number }[];
+  const min = Math.min(...segs.map((s) => s.from), 1), max = Math.max(...segs.map((s) => s.to), 1);
+  const x = (v: number) => ((v - min) / (max - min + 1)) * 100;
+  const active = Number(props.active ?? -1);
+  // Необязательная фотография блока (block.media) — справа от заголовка; при ошибке загрузки слайд остаётся без неё.
+  const [broken, setBroken] = useState(false);
+  const photo = block.media?.kind === 'image' && block.media.url && !broken ? block.media : null;
+  return (
+    <div className={`vis vis-map ${photo ? 'has-photo' : ''}`}>
+      {photo && <img className="map-photo" src={photo.url} alt={photo.alt ?? ''} width={768} height={1296} onError={() => setBroken(true)} />}
+      <div className="map-top">
+        <span className="map-index">{active >= 0 ? `${String(active + 1).padStart(2, '0')} / ${String(segs.length).padStart(2, '0')}` : ''}</span>
+        {block.ref && <span className="map-ref">{block.ref}</span>}
+      </div>
+      <h1 className="map-heading">{block.heading}</h1>
+      {segs.length > 0 && (
+        <div className="map-ruler">
+          {Array.from({ length: max - min + 1 }, (_, i) => (
+            <span key={i} className="map-tick" style={{ left: `${x(min + i)}%` }}><i>{min + i}</i></span>
+          ))}
+          {segs.map((s, i) => (
+            <span key={i} className={`map-seg ${i === active ? 'on' : i < active ? 'past' : ''}`}
+              style={{ left: `${x(s.from)}%`, width: `${x(s.to + 1) - x(s.from)}%` }} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export const passageMap: VisualDef = {
+  label: 'Заголовок секции с картой главы',
+  description: 'Крупный заголовок и шкала стихов главы из «Ключевых мыслей по отрывкам». props.active — номер текущего отрывка (с 0). Фотография блока (media, image) показывается справа от заголовка.',
+  example: { active: 0 },
+  Screen,
+};
