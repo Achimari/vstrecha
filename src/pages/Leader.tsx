@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, useLive, storage } from '../lib/api.ts';
 import { Link, navigate } from '../lib/router.tsx';
 import { allBlocks, onScreen, onPhones, ONE_ITEM_TYPES, BLOCK_LABELS, type Block, type Meeting } from '../../shared/schema.ts';
-import { toScreen, elapsed, stepCount, PHASE_LABELS, type Command, type SessionState, type Run } from '../../shared/session.ts';
+import { toScreen, elapsed, stepCount, plan, PHASE_LABELS, type Command, type SessionState, type Run } from '../../shared/session.ts';
 import { MODERATED, NO_SUBMIT, nodeOf, type Results as R } from '../../shared/activities.ts';
 import { Stage } from '../stage/Stage.tsx';
 import { Results } from '../activities/Results.tsx';
@@ -137,13 +137,12 @@ function Workspace({ code, meeting, screenKey, urls, state, conn }: { code: stri
       p: () => send({ type: state.status === 'running' ? 'pause' : state.status === 'paused' ? 'resume' : 'start' }),
       f: openScreen,
       o: () => ctxBlock?.activity && !NO_SUBMIT.has(ctxBlock.activity.kind) && send({ type: 'activity', blockId: ctxBlock.id, action: run?.phase === 'open' ? 'close' : 'open' }),
-      r: () => ctxBlock?.activity && run && send({ type: 'activity', blockId: ctxBlock.id, action: run.phase === 'results' || run.phase === 'extra' ? 'hide-results' : 'results' }),
       e: () => ctxBlock?.activity?.extra && send({ type: 'activity', blockId: ctxBlock.id, action: 'extra' }),
       '?': () => setHelp((h) => !h),
     };
     const lower = k.length === 1 ? k.toLowerCase() : k;
     // Русская раскладка: те же физические клавиши.
-    const ru: Record<string, string> = { о: 'j', л: 'k', и: 'b', с: 'c', й: 'q', т: 'n', з: 'p', а: 'f', щ: 'o', к: 'r', у: 'e', ',': '?' };
+    const ru: Record<string, string> = { о: 'j', л: 'k', и: 'b', с: 'c', й: 'q', т: 'n', з: 'p', а: 'f', щ: 'o', у: 'e', ',': '?' };
     const fn = map[lower] ?? map[ru[lower]];
     if (/^[1-9]$/.test(k)) {
       const s = meeting.sections[+k - 1];
@@ -256,6 +255,7 @@ function Workspace({ code, meeting, screenKey, urls, state, conn }: { code: stri
               <button className="btn btn-sm" aria-pressed={state.blackout} onClick={() => send({ type: 'blackout', on: !state.blackout })} title="Затемнить (B)"><Icon name="eyeOff" size={13} />Скрыть</button>
             </div>
             {stageBlock && <StepControls b={stageBlock} state={state} send={send} />}
+            <NextControl state={state} meeting={meeting} send={send} />
             {stageBlock?.visual && VISUALS[stageBlock.visual.key]?.Controls && (() => {
               const C = VISUALS[stageBlock.visual!.key].Controls!;
               return <C props={stageBlock.visual!.props} state={state.stage.visual} send={(patch) => send({ type: 'visual', patch })} />;
@@ -481,11 +481,28 @@ function StepControls({ b, state, send }: { b: Block; state: LeaderState; send: 
   );
 }
 
+/** То же действие, что у кликера в окне презентации: подпись берётся из общего правила plan(). */
+function NextControl({ state, meeting, send }: { state: LeaderState; meeting: Meeting; send: (c: Command) => void }) {
+  const s = { ...state, meeting, participants: {} } as SessionState;
+  const p = plan(s, 1);
+  if (!p || state.status === 'ended') return null;
+  const isAct = p.cmd.type === 'activity';
+  return (
+    <div className="pv-next-step">
+      <button className="btn btn-sm" onClick={() => send({ type: 'navigate', delta: -1 })} aria-label="Назад, как кликер"><Icon name="left" size={13} /></button>
+      <button className={`btn btn-sm grow ${isAct ? 'btn-primary' : ''}`} onClick={() => send({ type: 'navigate', delta: 1 })} title="То же, что → / кликер в окне презентации">
+        {isAct ? p.label : 'Дальше'}<Icon name="right" size={13} />
+      </button>
+      {isAct && <button className="btn btn-sm btn-ghost" onClick={() => send({ type: 'navigate', delta: 1, skip: true })} title="Сразу к следующему слайду">Пропустить</button>}
+    </div>
+  );
+}
+
 /* ---------- Активность ---------- */
 
 function ActivityPanel({ b, run, results, state, send }: { b: Block; run?: Run; results?: R[]; state: LeaderState; send: (c: Command) => void }) {
   const a = b.activity!;
-  const act = (action: Extract<Command, { type: 'activity' }>['action'], node?: string) => send({ type: 'activity', blockId: b.id, action, node });
+  const act = (action: Extract<Command, { type: 'activity' }>['action'], node?: string) => send({ type: 'activity', blockId: b.id, action, node, round: run?.round });
   const phase = run?.phase ?? 'ready';
   const onStage = state.stage.kind === 'block' && state.stage.blockId === b.id;
   if (NO_SUBMIT.has(a.kind)) {
@@ -527,14 +544,15 @@ function ActivityPanel({ b, run, results, state, send }: { b: Block; run?: Run; 
       {state.phones && b.visibility !== 'screen' && state.online > 0 && phase !== 'ready' && <div className="act-meter" aria-hidden><span style={{ width: `${Math.min(100, (count / state.online) * 100)}%` }} /></div>}
       {!state.phones || b.visibility === 'screen' ? <p className="muted small">Без телефонов: проведите голосование поднятием рук, экран покажет вопрос и варианты.</p> : null}
       <div className="act-actions">
-        {phase === 'ready' && <button className="btn btn-primary" onClick={() => act('open')}><Icon name="play" size={12} />Запустить активность <span className="kbd">O</span></button>}
+        {phase === 'ready' && (state.status === 'running' || !onStage
+          ? <button className="btn btn-primary" onClick={() => act('open')}><Icon name="play" size={12} />Запустить активность <span className="kbd">O</span></button>
+          : <p className="muted small">Приём ответов откроется сам, когда вы начнёте встречу.</p>)}
         {phase === 'open' && <button className="btn btn-primary" onClick={() => act('close')}>Закрыть приём ответов <span className="kbd">O</span></button>}
-        {phase === 'closed' && <><button className="btn btn-primary" onClick={() => act('results')}>Показать результаты <span className="kbd">R</span></button><button className="btn" onClick={() => act('open')}>Возобновить приём</button></>}
-        {(phase === 'results' || phase === 'extra') && <>
+        {(phase === 'closed' || phase === 'results' || phase === 'extra') && <>
           {a.extra && !run?.extraShown && <button className="btn btn-primary" onClick={() => act('extra')}>{a.extraLabel ?? 'Раскрыть доп. информацию'} <span className="kbd">E</span></button>}
           {moreRounds && run?.extraShown !== false && a.kind !== 'branch' && <button className={`btn ${!a.extra || run?.extraShown ? 'btn-primary' : ''}`} onClick={() => act('next-round')}>Следующий раунд: {a.rounds?.[(run?.round ?? 0) + 1]}</button>}
           {branchNode?.choices.filter((c) => c.next).map((c) => <button key={c.label} className="btn" onClick={() => act('next-round', c.next)}>→ {c.label}</button>)}
-          <button className="btn btn-ghost" onClick={() => act('hide-results')}>Скрыть результаты</button>
+          <button className="btn btn-ghost" onClick={() => act('open')}>Возобновить приём</button>
           <button className="btn btn-ghost" onClick={() => act('done')}>Завершить</button>
         </>}
         {phase === 'done' && <button className="btn" onClick={() => act('restart')}><Icon name="restart" size={13} />Провести заново</button>}
@@ -542,7 +560,7 @@ function ActivityPanel({ b, run, results, state, send }: { b: Block; run?: Run; 
       </div>
       {phase !== 'ready' && res && res.total > 0 && (
         <div className="act-results">
-          <span className="muted small">{phase === 'results' || phase === 'extra' ? 'Результаты на экране' : 'Видно только вам'}</span>
+          <span className="muted small">{MODERATED.has(a.kind) ? 'На экране — только одобренные ответы' : 'Итоги на экране обновляются вживую'}</span>
           {MODERATED.has(a.kind) ? <Moderation b={b} run={run!} send={send} /> : <Results results={results!} rounds={run!.rounds.map((r) => r.label)} compact />}
         </div>
       )}
@@ -587,7 +605,7 @@ function ShortcutsDialog({ open, onClose }: { open: boolean; onClose: () => void
   const rows: [string, string][] = [
     ['↓ / J', 'Следующий блок конспекта'], ['↑ / K', 'Предыдущий блок'], ['Enter', 'Показать текущий блок на экране'],
     ['→ / Пробел', 'Раскрыть следующий шаг, вопрос или страницу'], ['←', 'Шаг назад'], ['1–9', 'Перейти к секции'],
-    ['O', 'Открыть / закрыть приём ответов'], ['R', 'Показать / скрыть результаты'], ['E', 'Раскрыть доп. информацию'],
+    ['O', 'Открыть / закрыть приём ответов'], ['E', 'Раскрыть доп. информацию'],
     ['B', 'Затемнить экран'], ['C', 'Обложка'], ['Q', 'Экран подключения (QR)'], ['N', 'Нейтральный экран'],
     ['P', 'Начать / пауза / продолжить'], ['F', 'Открыть окно презентации'], ['?', 'Эта подсказка'],
   ];

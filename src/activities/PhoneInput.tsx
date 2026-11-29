@@ -1,25 +1,34 @@
 // Формы ответа на телефоне участника. Вся проверка повторяется на сервере.
-import { useEffect, useState } from 'react';
+// Незаконченный ответ — черновик в localStorage по ключу встреча + участник + блок + раунд:
+// чужие ответы, обновления SSE, просмотр истории и переподключение его не сбрасывают. Сам он никогда не отправляется.
+import { useState } from 'react';
 import { AGREE_OPTIONS, type Activity } from '../../shared/schema.ts';
 import { nodeOf, perRound } from '../../shared/activities.ts';
+import { storage } from '../lib/api.ts';
 
 type Submit = (answer: unknown) => Promise<boolean>;
 
-export function PhoneInput({ a, submit, prev, mine, node }: { a: Activity; submit: Submit; prev: any; mine: any[]; node?: string }) {
+/** Состояние формы, переживающее размонтирование. Начальное значение вычисляется один раз на ключ. */
+function useDraft<T>(key: string, init: () => T): [T, (v: T) => void] {
+  const [v, setV] = useState<T>(() => storage.get<T | null>(key, null) ?? init());
+  return [v, (x: T) => { setV(x); storage.set(key, x); }];
+}
+
+export function PhoneInput({ a, submit, prev, mine, node, draftKey: k }: { a: Activity; submit: Submit; prev: any; mine: any[]; node?: string; draftKey: string }) {
   switch (a.kind) {
-    case 'poll': return <Choice labels={a.options} multi={a.multi} submit={(c) => submit({ choice: c })} />;
-    case 'agree': return <Choice labels={AGREE_OPTIONS} submit={(c) => submit({ choice: c[0] })} />;
-    case 'dilemma': return <Choice labels={a.options.map((o) => o.text)} submit={(c) => submit({ choice: c[0] })} />;
+    case 'poll': return <Choice k={k} labels={a.options} multi={a.multi} submit={(c) => submit({ choice: c })} />;
+    case 'agree': return <Choice k={k} labels={AGREE_OPTIONS} submit={(c) => submit({ choice: c[0] })} />;
+    case 'dilemma': return <Choice k={k} labels={a.options.map((o) => o.text)} submit={(c) => submit({ choice: c[0] })} />;
     case 'branch': {
       const n = nodeOf(a, node);
-      return <><p className="ph-situation">{n.text}</p><Choice labels={n.choices.map((c) => c.label)} submit={(c) => submit({ choice: c[0] })} /></>;
+      return <><p className="ph-situation">{n.text}</p><Choice k={k} labels={n.choices.map((c) => c.label)} submit={(c) => submit({ choice: c[0] })} /></>;
     }
-    case 'scale': return <Scale a={a} submit={(v) => submit({ value: v })} />;
-    case 'text': return <TextAnswer max={a.maxLength} submit={(t) => submit({ text: t })} />;
-    case 'wordcloud': return <Words max={a.maxWords} submit={(w) => submit({ words: w })} />;
-    case 'sort': return <Sort a={a} prev={prev?.placement} submit={(p) => submit({ placement: p })} />;
-    case 'rank': return <Rank items={a.items} submit={(o) => submit({ order: o })} />;
-    case 'board': return <Board a={a} used={mine.length} submit={(column, text) => submit({ column, text })} />;
+    case 'scale': return <Scale k={k} a={a} submit={(v) => submit({ value: v })} />;
+    case 'text': return <TextAnswer k={k} max={a.maxLength} submit={(t) => submit({ text: t })} />;
+    case 'wordcloud': return <Words k={k} max={a.maxWords} submit={(w) => submit({ words: w })} />;
+    case 'sort': return <Sort k={k} a={a} prev={prev?.placement} submit={(p) => submit({ placement: p })} />;
+    case 'rank': return <Rank k={k} items={a.items} submit={(o) => submit({ order: o })} />;
+    case 'board': return <Board k={k} a={a} used={mine.length} submit={(column, text) => submit({ column, text })} />;
     default: return null;
   }
 }
@@ -33,8 +42,8 @@ function SendBar({ disabled, onSend, label = 'Отправить ответ' }: 
   );
 }
 
-function Choice({ labels, multi, submit }: { labels: string[]; multi?: boolean; submit: (c: number[]) => Promise<boolean> }) {
-  const [sel, setSel] = useState<number[]>([]);
+function Choice({ k, labels, multi, submit }: { k: string; labels: string[]; multi?: boolean; submit: (c: number[]) => Promise<boolean> }) {
+  const [sel, setSel] = useDraft<number[]>(k, () => []);
   return (
     <>
       {multi && <p className="ph-hint">Можно выбрать несколько вариантов</p>}
@@ -51,8 +60,8 @@ function Choice({ labels, multi, submit }: { labels: string[]; multi?: boolean; 
   );
 }
 
-function Scale({ a, submit }: { a: Extract<Activity, { kind: 'scale' }>; submit: (v: number) => Promise<boolean> }) {
-  const [v, setV] = useState<number | null>(null);
+function Scale({ k, a, submit }: { k: string; a: Extract<Activity, { kind: 'scale' }>; submit: (v: number) => Promise<boolean> }) {
+  const [v, setV] = useDraft<number | null>(k, () => null);
   const vals = Array.from({ length: a.max - a.min + 1 }, (_, i) => a.min + i);
   return (
     <>
@@ -63,8 +72,8 @@ function Scale({ a, submit }: { a: Extract<Activity, { kind: 'scale' }>; submit:
   );
 }
 
-function TextAnswer({ max, submit }: { max: number; submit: (t: string) => Promise<boolean> }) {
-  const [t, setT] = useState('');
+function TextAnswer({ k, max, submit }: { k: string; max: number; submit: (t: string) => Promise<boolean> }) {
+  const [t, setT] = useDraft(k, () => '');
   return (
     <>
       <textarea className="ph-textarea" maxLength={max} value={t} onChange={(e) => setT(e.target.value)} placeholder="Ваш ответ — анонимно" rows={5} />
@@ -74,8 +83,8 @@ function TextAnswer({ max, submit }: { max: number; submit: (t: string) => Promi
   );
 }
 
-function Words({ max, submit }: { max: number; submit: (w: string[]) => Promise<boolean> }) {
-  const [w, setW] = useState<string[]>(Array(max).fill(''));
+function Words({ k, max, submit }: { k: string; max: number; submit: (w: string[]) => Promise<boolean> }) {
+  const [w, setW] = useDraft<string[]>(k, () => Array(max).fill(''));
   return (
     <>
       <div className="ph-words">{w.map((x, i) => <input key={i} className="ph-input" maxLength={32} value={x} placeholder={`Слово ${i + 1}`} onChange={(e) => setW(w.map((y, j) => (j === i ? e.target.value : y)))} />)}</div>
@@ -84,9 +93,9 @@ function Words({ max, submit }: { max: number; submit: (w: string[]) => Promise<
   );
 }
 
-function Sort({ a, prev, submit }: { a: Extract<Activity, { kind: 'sort' }>; prev?: Record<string, number>; submit: (p: Record<string, number>) => Promise<boolean> }) {
-  const [p, setP] = useState<Record<string, number>>(prev ?? {});
-  useEffect(() => { if (prev) setP(prev); }, [prev]);
+function Sort({ k, a, prev, submit }: { k: string; a: Extract<Activity, { kind: 'sort' }>; prev?: Record<string, number>; submit: (p: Record<string, number>) => Promise<boolean> }) {
+  // Прежний раунд подставляется один раз на раунд, а не при каждом новом объекте prev из SSE (раньше сбрасывало выбор).
+  const [p, setP] = useDraft<Record<string, number>>(k, () => ({ ...prev }));
   const done = a.cards.filter((c) => p[c.id] !== undefined).length;
   return (
     <>
@@ -109,8 +118,8 @@ function Sort({ a, prev, submit }: { a: Extract<Activity, { kind: 'sort' }>; pre
   );
 }
 
-function Rank({ items, submit }: { items: string[]; submit: (o: number[]) => Promise<boolean> }) {
-  const [order, setOrder] = useState<number[]>([]);
+function Rank({ k, items, submit }: { k: string; items: string[]; submit: (o: number[]) => Promise<boolean> }) {
+  const [order, setOrder] = useDraft<number[]>(k, () => []);
   return (
     <>
       <p className="ph-hint">Нажимайте по порядку: сначала самое важное</p>
@@ -130,9 +139,11 @@ function Rank({ items, submit }: { items: string[]; submit: (o: number[]) => Pro
   );
 }
 
-function Board({ a, used, submit }: { a: Extract<Activity, { kind: 'board' }>; used: number; submit: (c: number, t: string) => Promise<boolean> }) {
-  const [col, setCol] = useState(0);
-  const [t, setT] = useState('');
+function Board({ k, a, used, submit }: { k: string; a: Extract<Activity, { kind: 'board' }>; used: number; submit: (c: number, t: string) => Promise<boolean> }) {
+  const [d, setD] = useDraft(k, () => ({ col: 0, t: '' }));
+  const { col, t } = d;
+  const setCol = (c: number) => setD({ ...d, col: c });
+  const setT = (x: string) => setD({ ...d, t: x });
   const left = perRound(a) - used;
   if (left <= 0) return <p className="ph-hint">Вы добавили все заметки. Дождитесь продолжения обсуждения.</p>;
   return (

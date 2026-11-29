@@ -2,7 +2,7 @@
 // Ведущий может поставить в центр любой элемент (Controls).
 import type { VisualCtx, VisualDef } from './types.ts';
 
-const R = 262, CR = 108, SR = 60;
+const R = 280, CR = 112, SR = 74; // спутник вмещает подпись 28 px («Христос») без выхода за круг
 
 function layout(props: any, center: string) {
   const self = props.self ?? 'Я', christ = props.christ ?? 'Христос';

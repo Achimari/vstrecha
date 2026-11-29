@@ -38,7 +38,7 @@ export function Stage({ view, className, live }: { view: ScreenView; className?:
   const key = view.blackout ? 'black' : `${st.kind}:${st.blockId ?? ''}:${st.item ?? ''}:${view.block?.type === 'scripture' ? st.step : ''}`;
   return (
     <div ref={ref} className={`stage-fit ${className ?? ''}`} style={themeVars(view.meta.theme, view.mode)}>
-      <div className={`stage motif-${view.meta.theme.motif} ${live ? 'live' : ''}`} style={{ width: W, height: H, transform: `translate(-50%, -50%) scale(${scale})`, visibility: scale ? 'visible' : 'hidden' }}>
+      <div className={`stage motif-${view.meta.theme.motif} ${live ? 'live' : ''} ${view.block?.visual?.key === 'passage-map' ? 'has-map' : ''}`} style={{ width: W, height: H, transform: `translate(-50%, -50%) scale(${scale})`, visibility: scale ? 'visible' : 'hidden' }}>
         <Crossfade k={key}>{view.blackout ? null : <Slide view={view} />}</Crossfade>
         {!view.blackout && st.kind !== 'cover' && st.kind !== 'join' && <Ruler view={view} />}
         {!view.blackout && view.question && <div className="stage-question" key={view.question}><span>Вопрос из зала</span>{view.question}</div>}
@@ -57,7 +57,7 @@ function Crossfade({ k, children }: { k: string; children: ReactNode }) {
   useEffect(() => { last.current = children; });
   useEffect(() => {
     if (!leaving) return;
-    const t = setTimeout(() => setLeaving(null), 520);
+    const t = setTimeout(() => setLeaving(null), 160);
     return () => clearTimeout(t);
   }, [leaving]);
   return (
@@ -115,7 +115,7 @@ function Cover({ view }: { view: ScreenView }) {
       {meta.theme.motif === 'rule' && <CoverArt />}
       <div className="cover-text">
         <span className="cover-ref">{meta.ref}</span>
-        <h1 className="cover-title" style={{ fontSize: fitText(meta.title, [[14, 150], [24, 124], [40, 104], [70, 88]], 72) }}>{meta.title}</h1>
+        <h1 className="cover-title" style={{ fontSize: fitText(meta.title, [[14, 124], [24, 112], [40, 100], [70, 88]], 72) }}>{meta.title}</h1>
         {meta.subtitle && <p className="cover-sub">{meta.subtitle}</p>}
       </div>
       {view.status === 'ended' ? <div className="cover-join"><b>Встреча завершена</b><span>Спасибо, что были с нами</span></div>
@@ -191,7 +191,7 @@ function ScriptureSlide({ block, stage }: { block: Block; stage: StageT }) {
     return (
       <div className="slide scripture focus">
         <span className="scr-ref">{block.ref?.replace(/:.*/, '')}:{v.n}</span>
-        <p className="scr-focus" style={{ fontSize: fitText(v.text, [[80, 96], [150, 80], [240, 66]], 56) }}>{v.text}</p>
+        <p className="scr-focus" style={{ fontSize: fitText(v.text, [[80, 96], [150, 84], [240, 72]], 64) }}>{v.text}</p>
       </div>
     );
   }
@@ -201,9 +201,10 @@ function ScriptureSlide({ block, stage }: { block: Block; stage: StageT }) {
   return (
     <div className="slide scripture">
       <span className="scr-ref">{block.ref}</span>
-      <p className="scr-text" style={{ fontSize: fitText('x'.repeat(chars), [[120, 72], [220, 60], [320, 52]], 46) }}>
-        {page.map((i) => <span key={i}><sup>{verses[i].n}</sup>{verses[i].text} </span>)}
-      </p>
+      {/* Каждый стих с новой строки, номер — на поле: текст читается группами, ни одно слово не убирается. */}
+      <div className="scr-text" style={{ fontSize: fitText('x'.repeat(chars), [[160, 64], [240, 60]], 56) }}>
+        {page.map((i) => <p key={i} className="scr-verse"><sup>{verses[i].n}</sup>{verses[i].text}</p>)}
+      </div>
       {pages.length > 1 && <span className="scr-pages">{Math.min(stage.step, pages.length - 1) + 1} / {pages.length}</span>}
     </div>
   );
@@ -214,7 +215,7 @@ function QuestionSlide({ view, block }: { view: ScreenView; block: Block }) {
   return (
     <div className="slide question">
       <span className="label">{block.heading}{view.itemInfo && <em> · {view.itemInfo.index + 1} / {view.itemInfo.total}</em>}</span>
-      {q ? <h2 className="q-text" style={{ fontSize: fitText(q, [[60, 100], [110, 84], [170, 70]], 60) }}>{q}</h2>
+      {q ? <h2 className="q-text" style={{ fontSize: fitText(q, [[60, 92], [110, 84], [170, 76]], 68) }}>{q}</h2>
         : <h2 className="q-text muted">{block.heading}</h2>}
     </div>
   );
@@ -222,14 +223,15 @@ function QuestionSlide({ view, block }: { view: ScreenView; block: Block }) {
 
 function StatementSlide({ view, block, run }: { view: ScreenView; block: Block; run: RunView | null }) {
   const text = block.text ?? block.activity?.prompt ?? '';
-  const res = run?.results?.[run.results.length - 1];
-  const shown = hasAnswers(run) && res?.type === 'counts';
+  const results = liveResults(view, run);
+  const res = results?.[results.length - 1];
+  const shown = res?.type === 'counts';
   return (
     <div className={`slide statement ${shown ? 'with-results' : ''}`}>
       <span className="label">{block.heading ?? 'Утверждение'}</span>
-      <h2 className="st-text" style={{ fontSize: fitText(text, [[60, 100], [110, 82], [180, 66]], 56) }}>{text}</h2>
+      <h2 className="st-text" style={{ fontSize: fitText(text, [[60, 88], [110, 80], [180, 70]], 62) }}>{text}</h2>
       {shown && res.type === 'counts' && <AgreeBar counts={res.counts} total={res.total} />}
-      {run && !shown && <RunStatus view={view} run={run} />}
+      {run && <RunStatus view={view} run={run} />}
       {run?.extraShown && block.activity?.extra && <p className="extra">{block.activity.extra}</p>}
     </div>
   );
@@ -238,13 +240,14 @@ function StatementSlide({ view, block, run }: { view: ScreenView; block: Block; 
 function AgreeBar({ counts, total }: { counts: number[]; total: number }) {
   const t = Math.max(1, total);
   return (
-    <div className="agree-bar">
+    <div className={`agree-bar ${total ? '' : 'empty'}`}>
+      {/* Без голосов — пустая шкала, а не три равные доли. */}
       <div className="agree-track">
-        {counts.map((c, i) => <div key={i} className={`agree-seg a${i}`} style={{ flexGrow: c / t || 0.0001 }} />)}
+        {total > 0 && counts.map((c, i) => <div key={i} className={`agree-seg a${i}`} style={{ flexGrow: c / t }} />)}
       </div>
       <div className="agree-legend">
-        {AGREE_OPTIONS.map((o, i) => <span key={o} className={`a${i}`}><i />{o} <b>{Math.round((counts[i] / t) * 100)}%</b></span>)}
-        <span className="agree-total">{total} {plural(total, 'голос', 'голоса', 'голосов')} — начало разговора, а не ответ</span>
+        {AGREE_OPTIONS.map((o, i) => <span key={o} className={`a${i}`}><i />{o} <b>{total ? `${Math.round((counts[i] / t) * 100)}%` : '—'}</b></span>)}
+        <span className="agree-total">{total ? `${total} ${plural(total, 'голос', 'голоса', 'голосов')} — начало разговора, а не ответ` : 'Ждём первые голоса'}</span>
       </div>
     </div>
   );
@@ -255,9 +258,10 @@ function IdeaSlide({ block }: { block: Block }) {
   return (
     <div className={`slide idea ${concealed ? 'concealed' : ''}`}>
       <span className="label">{block.heading ?? 'Основная мысль'}</span>
-      {concealed && <div className="idea-wait"><i /><i /><i /></div>}
+      {concealed && <div className="idea-wait" aria-hidden />}
       {!!block.items?.length && <ul className="idea-items">{block.items.map((it, i) => <li key={i}>{it}</li>)}</ul>}
-      {block.text && <h2 className="idea-text" style={{ fontSize: fitText(block.text, [[80, 88], [140, 72], [220, 60]], 52) }}><span>{block.text}</span></h2>}
+      {/* Подчёркивание — для короткой мысли; длинную держит акцентная линия слева, а не пять подчёркнутых строк. */}
+      {block.text && <h2 className={`idea-text ${block.text.length > 90 ? 'long' : ''}`} style={{ fontSize: fitText(block.text, [[80, 80], [140, 72], [220, 64]], 60) }}><span>{block.text}</span></h2>}
     </div>
   );
 }
@@ -266,18 +270,20 @@ function ReflectionSlide({ block }: { block: Block }) {
   return (
     <div className="slide reflection">
       <span className="label">{block.heading ?? 'Личное размышление'}</span>
-      <h2 className="refl-text" style={{ fontSize: fitText(block.text, [[80, 76], [140, 64]], 54) }}>{block.text ?? block.activity?.prompt}</h2>
+      <h2 className="refl-text" style={{ fontSize: fitText(block.text, [[80, 72], [140, 64]], 58) }}>{block.text ?? block.activity?.prompt}</h2>
       <span className="refl-note">Ответ — только для вас</span>
     </div>
   );
 }
 
 function ConclusionSlide({ block }: { block: Block }) {
+  // Когда раскрыт финальный вопрос, он — единственный фокус: заголовок уходит в метку, вступление — в тихий контекст.
+  const final = !!block.text;
   return (
-    <div className="slide conclusion">
-      {block.heading && <h1 className="concl-heading">{block.heading}</h1>}
-      <div className="concl-lines">{block.items?.map((it, i) => <p key={i}>{it}</p>)}</div>
-      {block.text && <h2 className="concl-text" style={{ fontSize: fitText(block.text, [[100, 76], [170, 62]], 54) }}>{block.text}</h2>}
+    <div className={`slide conclusion ${final ? 'final' : ''}`}>
+      {block.heading && (final ? <span className="label">{block.heading}</span> : <h1 className="concl-heading">{block.heading}</h1>)}
+      {!!block.items?.length && <div className="concl-lines">{block.items.map((it, i) => <p key={i}>{it}</p>)}</div>}
+      {block.text && <h2 className="concl-text" style={{ fontSize: fitText(block.text, [[100, 80], [170, 68]], 60) }}>{block.text}</h2>}
     </div>
   );
 }
@@ -340,6 +346,7 @@ function VisualSlide({ view, block }: { view: ScreenView; block: Block }) {
   const def = VISUALS[block.visual!.key];
   const run = view.run;
   const rail = block.activity && run && run.phase !== 'ready' && block.activity.kind !== 'reflection';
+  const results = liveResults(view, run);
   return (
     <div className={`slide visual ${rail ? 'with-rail' : ''}`}>
       <div className="visual-area">
@@ -348,7 +355,7 @@ function VisualSlide({ view, block }: { view: ScreenView; block: Block }) {
       {rail && (
         <aside className="rail">
           <span className="label">{ACTIVITY_LABELS[block.activity!.kind]}</span>
-          {hasAnswers(run) ? <Results results={run.results!} rounds={run.rounds} /> : <OptionsPreview a={block.activity!} />}
+          {results ? <Results results={results} rounds={run!.rounds} /> : <OptionsPreview a={block.activity!} />}
           <RunStatus view={view} run={run} />
         </aside>
       )}
@@ -356,21 +363,26 @@ function VisualSlide({ view, block }: { view: ScreenView; block: Block }) {
   );
 }
 
-const hasAnswers = (run: RunView | null) => !!run?.results?.some((r) => r.total > 0);
+/**
+ * Итоги на экране обновляются вживую с открытия раунда. Без телефонов (руки в зале) пустые диаграммы не рисуем —
+ * остаётся само задание с вариантами.
+ */
+const liveResults = (view: ScreenView, run: RunView | null) =>
+  run?.results && run.phase !== 'ready' && (view.phones || run.results.some((r) => r.total > 0)) ? run.results : null;
 
 function ActivitySlide({ view, block, a, run }: { view: ScreenView; block: Block; a: Activity; run: RunView }) {
-  // Без ответов (встреча без телефонов) показываем само задание, а не пустые диаграммы.
-  const results = hasAnswers(run) ? run.results : null;
+  const results = liveResults(view, run);
+  const details = a.kind === 'sort' ? Object.fromEntries(a.cards.flatMap((c) => (c.detail ? [[c.id, c.detail]] : []))) : undefined;
   return (
     <div className={`slide activity kind-${a.kind} ${results ? 'has-results' : ''}`}>
       <header className="act-head">
         <span className="label">{block.heading ?? ACTIVITY_LABELS[a.kind]}{run.rounds.length > 1 && <em> · {run.rounds[run.round] ?? `Раунд ${run.round + 1}`}</em>}</span>
         {a.kind === 'dilemma' && a.situation
-          ? <p className="act-situation" style={{ fontSize: fitText(a.situation, [[140, 56], [240, 48]], 42) }}>{a.situation}</p>
-          : <h2 className="act-prompt" style={{ fontSize: fitText(a.prompt, [[50, 84], [100, 68]], 56) }}>{a.prompt}</h2>}
+          ? <p className="act-situation" style={{ fontSize: fitText(a.situation, [[140, 56], [240, 48]], 44) }}>{a.situation}</p>
+          : <h2 className="act-prompt" style={{ fontSize: fitText(a.prompt, [[50, 76], [100, 64]], 56) }}>{a.prompt}</h2>}
       </header>
       <div className="act-body">
-        {results ? <Results results={results} rounds={run.rounds} /> : a.kind === 'sort' ? <SortBoard a={a} /> : <OptionsPreview a={a} />}
+        {results ? <Results results={results} rounds={run.rounds} details={details} /> : a.kind === 'sort' ? <SortBoard a={a} /> : <OptionsPreview a={a} />}
       </div>
       <footer className="act-foot">
         {run.extraShown && a.extra && a.kind !== 'sort' ? <p className="extra">{a.extra}</p> : <span />}
@@ -409,12 +421,12 @@ function RunStatus({ view, run }: { view: ScreenView; run: RunView }) {
   if (run.phase === 'ready' || run.phase === 'done') return null;
   const n = `${run.count} ${plural(run.count, 'ответ', 'ответа', 'ответов')}`;
   if (run.phase === 'open') {
+    // Одна строка: идёт приём, сколько ответов, куда подключаться опоздавшим. Инструкции уже на телефонах.
     return (
       <div className="run-status open">
-        <i className="pulse" />{view.phones ? <>Отвечайте на телефонах · <b>{n}</b>{view.join.url && <em>{hostOf(view.join.url)} · код {view.code}</em>}</> : 'Обсуждаем вслух'}
+        <i className="pulse" />{view.phones ? <><b>{n}</b>{view.join.url && <span className="run-code">{hostOf(view.join.url)} · код {view.code}</span>}</> : 'Обсуждаем вслух'}
       </div>
     );
   }
-  if (run.phase === 'closed') return <div className="run-status">Приём ответов завершён · {n}</div>;
-  return null;
+  return view.phones ? <div className="run-status">Приём ответов завершён · {n}</div> : null;
 }

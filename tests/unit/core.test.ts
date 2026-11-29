@@ -72,15 +72,16 @@ test('ответы: проверка, защита от повтора, закр
   assert.equal(res[1].type === 'sort' && res[1].cards[0].counts[1], 1);
 });
 
-test('результаты на экране только после раскрытия; тексты — только одобренные', () => {
+test('итоги на экране живые с открытия раунда, до открытия — нет; тексты — только одобренные', () => {
   const s = fresh();
+  applyCommand(s, { type: 'cursor', blockId: 'b1-illusion' }, 0);
+  assert.equal(toScreen(s, 0, join).run, null); // выбор блока не публикует ничего
   applyCommand(s, { type: 'activity', blockId: 'b1-illusion', action: 'open' }, 0);
   submitAnswer(s, 'p1', 'b1-illusion', 0, { choice: [2] }, 0, 'a');
-  assert.equal(toScreen(s, 0, join).run?.results, null);
   assert.equal(toScreen(s, 0, join).run?.count, 1);
-  applyCommand(s, { type: 'activity', blockId: 'b1-illusion', action: 'results' }, 0);
   const r = toScreen(s, 0, join).run!.results![0];
   assert.ok(r.type === 'counts' && r.counts[2] === 1);
+  assert.equal(toScreen(s, 0, join).block?.activity?.extra, undefined); // объяснение — только после раскрытия
 
   const a = { kind: 'text', prompt: '', maxLength: 280, resultsOnPhones: true } as const;
   assert.deepEqual(validateAnswer(a, { text: '  привет   мир ' }), { ok: true, value: { text: 'привет мир' } });

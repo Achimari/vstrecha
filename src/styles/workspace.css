@@ -301,3 +301,7 @@ dialog.drawer::backdrop { background: rgb(0 0 0 / 0.5); }
 .ed-nav .toc-item { height: auto; min-height: 26px; padding-top: 3px; padding-bottom: 3px; }
 @media (max-width: 1200px) { .ed { grid-template-columns: 0 minmax(0, 1fr) 360px; } .ed-nav { display: none; } }
 @media (max-width: 860px) { .ed { grid-template-columns: 1fr; height: auto; } .ed-preview { border-left: 0; } .ed-grid { grid-template-columns: 1fr; } }
+
+/* «Дальше» как у кликера: подпись следующего этапа активности */
+.pv-next-step { display: flex; gap: var(--s-2); align-items: center; }
+.pv-next-step .grow { justify-content: center; }

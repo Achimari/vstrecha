@@ -14,6 +14,8 @@ export interface Round { label?: string; node?: string; responses: Resp[] }
 export interface Run { phase: Phase; round: number; rounds: Round[]; extraShown: boolean }
 export interface Stage { kind: 'cover' | 'join' | 'neutral' | 'block'; blockId?: string; item: number | null; step: number; visual: Record<string, unknown> }
 export interface Question { id: string; pid: string; text: string; at: number; status: 'new' | 'shown' | 'done' }
+/** Запись личной истории телефона: публичная проекция блока в том виде, в каком её действительно показали. */
+export interface HistoryEntry { key: string; blockId: string; at: number; step: number; round?: number; block: Block }
 
 export interface SessionState {
   code: string;
@@ -34,6 +36,9 @@ export interface SessionState {
   questions: Question[];
   /** Адрес для QR-кода, выбранный ведущим (по умолчанию — адрес в локальной сети). */
   joinBase?: string;
+  /** Показанное во время встречи — для просмотра на телефонах. Старые сессии без поля начинают собирать с текущего слайда. */
+  history?: HistoryEntry[];
+  historyRev?: number;
   rev: number;
 }
 
@@ -71,11 +76,12 @@ export const Command = z.discriminatedUnion('type', [
   z.object({ type: z.literal('resume') }),
   z.object({ type: z.literal('end') }),
   z.object({ type: z.literal('cursor'), blockId: id }),
-  z.object({ type: z.literal('show'), blockId: id, item: z.number().int().min(0).nullable().optional() }),
+  z.object({ type: z.literal('show'), blockId: id, item: z.number().int().min(0).nullable().optional(), step: z.number().int().min(0).optional() }),
   z.object({ type: z.literal('stage'), kind: z.enum(['cover', 'join', 'neutral']) }),
   z.object({ type: z.literal('item'), index: z.number().int().min(0).nullable() }),
   z.object({ type: z.literal('step'), delta: z.number().int().min(-1).max(1) }),
-  z.object({ type: z.literal('navigate'), delta: z.union([z.literal(-1), z.literal(1)]) }),
+  /** skip — сразу к следующему блоку, минуя шаги и этапы активности (кнопка «Пропустить»). */
+  z.object({ type: z.literal('navigate'), delta: z.union([z.literal(-1), z.literal(1)]), skip: z.boolean().optional() }),
   z.object({ type: z.literal('blackout'), on: z.boolean() }),
   z.object({ type: z.literal('mode'), mode: z.enum(['dark', 'light']) }),
   z.object({ type: z.literal('phones'), on: z.boolean() }),
@@ -84,6 +90,8 @@ export const Command = z.discriminatedUnion('type', [
     type: z.literal('activity'), blockId: id,
     action: z.enum(['open', 'close', 'results', 'hide-results', 'extra', 'next-round', 'done', 'reset-round', 'restart']),
     node: z.string().optional(),
+    /** Раунд, который видел ведущий: повторное нажатие после смены раунда отклоняется. */
+    round: z.number().int().min(0).optional(),
   }),
   z.object({ type: z.literal('skip'), blockId: id, on: z.boolean() }),
   z.object({ type: z.literal('moderate'), blockId: id, round: z.number().int().min(0), respId: id.optional(), status: z.enum(['approved', 'hidden', 'pending']) }),
@@ -96,6 +104,80 @@ export type Command = z.infer<typeof Command>;
 
 const markDone = (s: SessionState, blockId: string) => { if (!s.done.includes(blockId)) s.done.push(blockId); };
 
+/* ---------- Жизненный цикл активности ---------- */
+
+/** Блок собирает ответы с телефонов: активность с отправкой, телефоны включены, блок виден участникам. */
+export const collects = (s: Pick<SessionState, 'phones'>, b?: Block): b is Block =>
+  !!b?.activity && !NO_SUBMIT.has(b.activity.kind) && s.phones && onPhones(b.visibility);
+const stageBlock = (s: SessionState) => (s.stage.kind === 'block' ? findBlock(s.meeting, s.stage.blockId) : undefined);
+
+/**
+ * Свежая активность (phase=ready — раунд ни разу не открывался) на экране идущей встречи открывает первый раунд.
+ * Повторный показ закрытой или завершённой активности ничего не открывает: это делается только вручную.
+ */
+function autoOpen(s: SessionState) {
+  const b = stageBlock(s);
+  if (s.status !== 'running' || !collects(s, b) || (s.runs[b.id]?.phase ?? 'ready') !== 'ready') return;
+  getRun(s, b).phase = 'open';
+  s.stage.step = 0; // ответ эксперимента не раскрывается, пока идёт голосование
+}
+
+/** Уход с открытой активности закрывает приём; ответы остаются. */
+function leave(s: SessionState, nextId?: string) {
+  if (s.stage.kind !== 'block' || s.stage.blockId === nextId) return;
+  const run = s.runs[s.stage.blockId!];
+  if (run?.phase === 'open') run.phase = 'closed';
+}
+
+export interface Plan { label: string; cmd: Command }
+const act = (b: Block, action: Extract<Command, { type: 'activity' }>['action'], round?: number): Command => ({ type: 'activity', blockId: b.id, action, round });
+
+/** Этап активности, который выполняет «Дальше» в идущей встрече: открыть → закрыть → подробности → следующий раунд. */
+function activityStep(s: SessionState, b: Block): Plan | null {
+  const a = b.activity;
+  if (!a || NO_SUBMIT.has(a.kind)) return null;
+  const run = s.runs[b.id];
+  const phase = run?.phase ?? 'ready';
+  if (collects(s, b)) {
+    if (phase === 'ready') return { label: 'Открыть приём ответов', cmd: act(b, 'open') };
+    if (phase === 'open') return { label: 'Закрыть приём ответов', cmd: act(b, 'close', run!.round) };
+  }
+  if (a.extra && !run?.extraShown) return { label: a.extraLabel ?? 'Показать подробности', cmd: act(b, 'extra') };
+  const r = run?.round ?? 0;
+  if (a.kind !== 'branch' && a.rounds && r + 1 < a.rounds.length) return { label: `Следующий раунд: ${a.rounds[r + 1]}`, cmd: act(b, 'next-round', r) };
+  return null;
+}
+
+/**
+ * Что сделает кликер / стрелка / «Дальше». Единое правило для проектора, ведущего и предпросмотра:
+ * этап активности → вопрос / стих / шаг → соседний публичный блок. Конспект и блоки «только ведущему» пропускаются.
+ */
+export function plan(s: SessionState, delta: 1 | -1, skip = false): Plan | null {
+  const slides = allBlocks(s.meeting).filter((b) => onScreen(b.visibility));
+  const index = s.stage.kind === 'block' ? slides.findIndex((b) => b.id === s.stage.blockId) : -1;
+  const current = slides[index];
+  if (current && !skip) {
+    if (delta === 1 && s.status === 'running') { const g = activityStep(s, current); if (g) return g; }
+    const count = ONE_ITEM_TYPES.includes(current.type) ? current.items?.length
+      : current.type === 'scripture' && s.stage.item !== null ? current.verses?.length : 0;
+    if (count) {
+      const item = (s.stage.item ?? 0) + delta;
+      if (item >= 0 && item < count) return { label: current.type === 'scripture' ? 'Следующий стих' : 'Следующий вопрос', cmd: { type: 'item', index: item } };
+    } else {
+      const step = s.stage.step + delta;
+      if (step >= 0 && step <= stepCount(current)) return { label: current.type === 'scripture' ? 'Следующая страница' : 'Раскрыть', cmd: { type: 'step', delta } };
+    }
+  }
+  const candidates = delta === 1 ? slides.slice(index + 1) : slides.slice(0, Math.max(0, index)).reverse();
+  const next = candidates.find((b) => !s.skipped.includes(b.id));
+  if (next) {
+    const item = delta === -1 && ONE_ITEM_TYPES.includes(next.type) && next.items?.length ? next.items.length - 1 : undefined;
+    return { label: 'Следующий слайд', cmd: { type: 'show', blockId: next.id, item, step: delta === -1 ? stepCount(next) : undefined } };
+  }
+  if (current && delta === -1) return { label: 'Обложка', cmd: { type: 'stage', kind: 'cover' } };
+  return null;
+}
+
 /** Применяет команду к состоянию (мутирует). Возвращает текст ошибки или null. */
 export function applyCommand(s: SessionState, cmd: Command, now: number): string | null {
   if (s.status === 'ended' && cmd.type !== 'clear-data') return 'Встреча уже завершена';
@@ -106,7 +188,7 @@ export function applyCommand(s: SessionState, cmd: Command, now: number): string
     case 'start':
     case 'resume':
       if (s.status === 'running') return null;
-      s.status = 'running'; s.clock.runningSince = now; break;
+      s.status = 'running'; s.clock.runningSince = now; autoOpen(s); break;
     case 'pause':
       if (s.status !== 'running') return null;
       s.clock.accumulated = elapsed(s, now); s.clock.runningSince = null; s.status = 'paused'; break;
@@ -121,48 +203,30 @@ export function applyCommand(s: SessionState, cmd: Command, now: number): string
       const b = block!;
       const same = s.stage.kind === 'block' && s.stage.blockId === b.id;
       const item = cmd.item ?? (ONE_ITEM_TYPES.includes(b.type) && b.items?.length ? 0 : null);
-      s.stage = { kind: 'block', blockId: b.id, item, step: same ? s.stage.step : 0, visual: same ? s.stage.visual : {} };
+      const step = cmd.step !== undefined ? Math.min(cmd.step, stepCount(b)) : same ? s.stage.step : 0;
+      leave(s, b.id);
+      s.stage = { kind: 'block', blockId: b.id, item, step, visual: same ? s.stage.visual : {} };
       s.cursor = b.id; s.blackout = false; markDone(s, b.id);
+      autoOpen(s);
       break;
     }
     case 'stage':
+      leave(s);
       s.stage = { kind: cmd.kind, item: null, step: 0, visual: {} }; s.blackout = false; break;
     case 'item':
       s.stage.item = cmd.index; break;
     case 'step':
       s.stage.step = Math.max(0, Math.min(stepCount(findBlock(s.meeting, s.stage.blockId)), s.stage.step + cmd.delta)); break;
     case 'navigate': {
-      // Кликер управляет публичной последовательностью на сервере: сначала вопрос/шаг, затем соседний блок.
-      // Конспект и закрытые участникам блоки не передаются в окно проектора даже для расчёта перехода.
-      const slides = allBlocks(s.meeting).filter((b) => onScreen(b.visibility));
-      const index = s.stage.kind === 'block' ? slides.findIndex((b) => b.id === s.stage.blockId) : -1;
-      const current = slides[index];
-      const count = current && (ONE_ITEM_TYPES.includes(current.type) ? current.items?.length
-        : current.type === 'scripture' && s.stage.item !== null ? current.verses?.length : 0);
-      if (count) {
-        const item = (s.stage.item ?? 0) + cmd.delta;
-        if (item >= 0 && item < count) return applyCommand(s, { type: 'item', index: item }, now);
-      } else if (current) {
-        const step = s.stage.step + cmd.delta;
-        if (step >= 0 && step <= stepCount(current)) return applyCommand(s, { type: 'step', delta: cmd.delta }, now);
-      }
-      const candidates = cmd.delta === 1 ? slides.slice(index + 1) : slides.slice(0, Math.max(0, index)).reverse();
-      const next = candidates.find((b) => !s.skipped.includes(b.id));
-      if (next) {
-        const item = cmd.delta === -1 && ONE_ITEM_TYPES.includes(next.type) && next.items?.length ? next.items.length - 1 : undefined;
-        const err = applyCommand(s, { type: 'show', blockId: next.id, item }, now);
-        if (!err && cmd.delta === -1) s.stage.step = stepCount(next);
-        return err;
-      }
-      if (current && cmd.delta === -1) return applyCommand(s, { type: 'stage', kind: 'cover' }, now);
-      return null;
+      const p = plan(s, cmd.delta, cmd.skip);
+      return p ? applyCommand(s, p.cmd, now) : null;
     }
     case 'blackout':
       s.blackout = cmd.on; break;
     case 'mode':
       s.mode = cmd.mode; break;
     case 'phones':
-      s.phones = cmd.on; break;
+      s.phones = cmd.on; autoOpen(s); break;
     case 'visual':
       s.stage.visual = { ...s.stage.visual, ...cmd.patch }; break;
     case 'skip':
@@ -171,6 +235,7 @@ export function applyCommand(s: SessionState, cmd: Command, now: number): string
       const b = block!;
       if (!b.activity) return 'У блока нет активности';
       const run = getRun(s, b);
+      if (cmd.round !== undefined && cmd.round !== run.round) return 'Раунд уже сменился — команда устарела';
       const round = run.rounds[run.round];
       switch (cmd.action) {
         case 'open':
@@ -179,7 +244,12 @@ export function applyCommand(s: SessionState, cmd: Command, now: number): string
         case 'close': run.phase = 'closed'; break;
         case 'results': run.phase = 'results'; break;
         case 'hide-results': run.phase = 'closed'; break;
-        case 'extra': run.phase = 'extra'; run.extraShown = true; break;
+        case 'extra':
+          if (run.phase === 'open') run.phase = 'closed'; // подробности не раскрываются при открытом голосовании
+          run.phase = 'extra'; run.extraShown = true;
+          // У схемы с активностью раскрытие подробностей и есть последний шаг (иллюзия: измерение линий).
+          if (b.visual && s.stage.blockId === b.id) s.stage.step = stepCount(b);
+          break;
         case 'done': run.phase = 'done'; break;
         case 'next-round': {
           const a = b.activity;
@@ -222,15 +292,85 @@ export function applyCommand(s: SessionState, cmd: Command, now: number): string
       s.joinBase = cmd.url.replace(/\/+$/, ''); break;
     case 'clear-data':
       for (const r of Object.values(s.runs)) for (const round of r.rounds) round.responses = [];
-      s.questions = []; s.participants = {}; break;
+      s.questions = []; s.participants = {}; s.historyRev = (s.historyRev ?? 0) + 1; break;
   }
+  capture(s, now);
   s.rev++;
   return null;
 }
 
+/* ---------- История для телефонов ---------- */
+
+const HISTORY_MAX = 120;
+
+/** Логическая запись: отдельный вопрос подборки, раунд активности или блок целиком (страницы Писания — одна запись). */
+function entryKey(s: SessionState, b: Block) {
+  if (ONE_ITEM_TYPES.includes(b.type)) return `${b.id}#${s.stage.item ?? 0}`;
+  if (b.activity && !NO_SUBMIT.has(b.activity.kind)) return `${b.id}@${s.runs[b.id]?.round ?? 0}`;
+  return b.id;
+}
+
+/**
+ * Запоминает показанное на экране в момент показа — той же публичной проекцией, что уходит на проектор.
+ * Ничего не восстанавливается из встречи задним числом; голоса, таймер и счётчики записей не создают.
+ */
+function capture(s: SessionState, now: number) {
+  if ((s.status !== 'running' && s.status !== 'paused') || s.stage.kind !== 'block' || s.blackout) return;
+  const b = findBlock(s.meeting, s.stage.blockId);
+  if (!b || !(onScreen(b.visibility) || (s.phones && onPhones(b.visibility)))) return;
+  let block = publicBlock(b, s);
+  // «Сколько раскрыто»: шаг, а у Писания — число показанных стихов (страницы до текущей или выделенный стих).
+  let shown = s.stage.step;
+  if (b.type === 'scripture' && block.verses?.length) {
+    const pages = versePages(b);
+    shown = Math.max(s.stage.item ?? -1, pages[Math.min(s.stage.step, pages.length - 1)].at(-1)!) + 1;
+    block = { ...block, verses: block.verses.slice(0, shown) };
+  }
+  // Свойства схемы могут содержать ещё не раскрытые пояснения — в историю только после полного раскрытия.
+  if (block.visual && s.stage.step < stepCount(b)) block = { ...block, visual: { key: block.visual.key, props: {} } };
+  const key = entryKey(s, b);
+  const list = (s.history ??= []);
+  const old = list.find((e) => e.key === key);
+  if (old) {
+    if (shown < old.step || JSON.stringify(old.block) === JSON.stringify(block)) return; // шаг назад не прячет раскрытое
+    old.block = block; old.step = shown;
+  } else {
+    const run = s.runs[b.id];
+    list.push({ key, blockId: b.id, at: now, step: shown, round: key.includes('@') ? run?.round ?? 0 : undefined, block });
+    if (list.length > HISTORY_MAX) list.splice(0, list.length - HISTORY_MAX);
+  }
+  s.historyRev = (s.historyRev ?? 0) + 1;
+}
+
+/** Ключ записи истории для того, что сейчас на экране (если оно уже записано). */
+function liveKey(s: SessionState) {
+  const b = stageBlock(s);
+  if (!b || s.blackout) return null;
+  const key = entryKey(s, b);
+  return s.history?.some((e) => e.key === key) ? key : null;
+}
+
+export type HistoryItem = HistoryEntry & { phase?: Phase; mine?: unknown[]; results?: Results[] | null; labels?: (string | undefined)[] };
+
+/** История для конкретного участника: публичные записи + его собственные ответы и безопасные итоги (если разрешены на телефонах). */
+export function historyFor(s: SessionState, pid: string): HistoryItem[] {
+  return (s.history ?? []).map((e) => {
+    const b = findBlock(s.meeting, e.blockId);
+    const run = s.runs[e.blockId];
+    const round = e.round !== undefined ? run?.rounds[e.round] : undefined;
+    if (!b?.activity || !round) return e;
+    const rounds = run!.rounds.slice(0, e.round! + 1);
+    return {
+      ...e, phase: run!.round === e.round ? run!.phase : 'done', labels: rounds.map((r) => r.label),
+      mine: round.responses.filter((r) => r.pid === pid).map((r) => r.answer),
+      results: b.activity.resultsOnPhones && run!.phase !== 'ready' ? rounds.map((r) => aggregate(b.activity!, r.responses, r.node, true)) : null,
+    };
+  });
+}
+
 /* ---------- Шаги раскрытия ---------- */
 
-const PAGE_CHARS = 380;
+const PAGE_CHARS = 300; // ≈3 стиха: 56–64 px, по стиху на строку, без переполнения холста
 /** Делит отрывок на «страницы» для экрана, чтобы на слайде не было стены текста. */
 export function versePages(b: Block): number[][] {
   const pages: number[][] = [];
@@ -296,8 +436,6 @@ export function runResults(b: Block, run: Run, publicOnly: boolean): Results[] {
   return run.rounds.map((r) => aggregate(b.activity!, r.responses, r.node, publicOnly));
 }
 
-const revealed = (p: Phase) => p === 'results' || p === 'extra';
-
 function runView(b: Block, s: SessionState): RunView | null {
   if (!b.activity) return null;
   const run = s.runs[b.id];
@@ -305,7 +443,8 @@ function runView(b: Block, s: SessionState): RunView | null {
   return {
     phase: run.phase, round: run.round, rounds: run.rounds.map((r) => r.label), extraShown: run.extraShown,
     count: new Set(run.rounds[run.round].responses.map((r) => r.pid)).size,
-    results: revealed(run.phase) ? runResults(b, run, true) : null,
+    // Живые итоги: только агрегаты (тексты — только одобренные), с первого открытия раунда.
+    results: run.phase !== 'ready' ? runResults(b, run, true) : null,
   };
 }
 
@@ -315,6 +454,8 @@ export interface ScreenView {
   stage: Stage; block: Block | null; run: RunView | null; section: ReturnType<typeof sectionOf>;
   online: number; join: Join; question: string | null; rev: number;
   itemInfo: { index: number; total: number } | null;
+  /** Только для окна проектора вошедшего ведущего: подпись следующего этапа активности. */
+  next?: string | null;
 }
 
 export function toScreen(s: SessionState, online: number, join: Join): ScreenView {
@@ -333,8 +474,10 @@ export function toScreen(s: SessionState, online: number, join: Join): ScreenVie
 export interface ParticipantView {
   status: SessionState['status']; mode: SessionState['mode'];
   meta: { title: string; ref: string; theme: Meeting['theme'] };
-  block: Block | null; run: (RunView & { mine: any[]; prev: any | null; resultsOnPhones: boolean }) | null;
+  block: Block | null; run: (RunView & { mine: any[]; prev: any | null; resultsOnPhones: boolean; accepting: boolean }) | null;
   nick?: string; rev: number;
+  /** Ревизия истории (меняется только при новой или раскрытой записи) и ключ записи, которая сейчас на экране. */
+  history: { rev: number; live: string | null };
 }
 
 export function toParticipant(s: SessionState, pid: string): ParticipantView {
@@ -347,13 +490,16 @@ export function toParticipant(s: SessionState, pid: string): ParticipantView {
     const mine = r ? r.rounds[r.round].responses.filter((x) => x.pid === pid).map((x) => x.answer) : [];
     const prev = r && r.round > 0 ? r.rounds[r.round - 1].responses.find((x) => x.pid === pid)?.answer ?? null : null;
     const onPh = visible.activity.resultsOnPhones;
-    run = { ...v, results: onPh ? v.results : null, mine, prev, resultsOnPhones: onPh };
+    // Кнопка отправки на телефоне — по тем же условиям, что проверяет submitAnswer.
+    const accepting = s.status === 'running' && !NO_SUBMIT.has(visible.activity.kind) && r?.phase === 'open';
+    run = { ...v, results: onPh ? v.results : null, mine, prev, resultsOnPhones: onPh, accepting };
   }
   return {
     status: s.status, mode: s.mode,
     meta: { title: s.meeting.title, ref: s.meeting.ref, theme: s.meeting.theme },
     block: visible ? publicBlock(visible, s, true) : null, run,
     nick: s.participants[pid]?.nick, rev: s.rev,
+    history: { rev: s.historyRev ?? 0, live: liveKey(s) },
   };
 }
 

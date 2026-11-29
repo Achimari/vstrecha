@@ -27,11 +27,12 @@ export function Screen({ code }: { code: string }) {
     return () => { active = false; };
   }, []);
 
-  const navigate = useCallback((delta: 1 | -1) => {
-    // Быстрые нажатия кликера выполняются по порядку, без повторной отправки при ошибке.
-    queue.current = queue.current.then(() => api(`/live/${code}/cmd`, { body: { type: 'navigate', delta } }))
+  // Быстрые нажатия кликера выполняются по порядку, без повторной отправки при ошибке.
+  const send = useCallback((cmd: object) => {
+    queue.current = queue.current.then(() => api(`/live/${code}/cmd`, { body: cmd }))
       .then(() => setControlError(''), (e) => setControlError(e.message));
   }, [code]);
+  const navigate = useCallback((delta: 1 | -1) => send({ type: 'navigate', delta }), [send]);
 
   const toggleFs = () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(() => {});
   useEffect(() => {
@@ -57,8 +58,15 @@ export function Screen({ code }: { code: string }) {
       <div className="screen-hint" role="toolbar" aria-label="Управление презентацией" onDoubleClick={(e) => e.stopPropagation()}>
         {conn !== 'live' && data && <span className="screen-hint-status" role="status">Нет связи — переподключение…</span>}
         {leader && <>
+          {canControl && data.status !== 'running' && (
+            <button className="screen-hint-text primary" onClick={() => send({ type: data.status === 'paused' ? 'resume' : 'start' })}>
+              <Icon name="play" size={14} />{data.status === 'paused' ? 'Продолжить' : 'Начать встречу'}
+            </button>
+          )}
+          {canControl && data.next && <button className="screen-hint-text" onClick={() => send({ type: 'navigate', delta: 1, skip: true })} title="Сразу к следующему слайду">Пропустить</button>}
           <button disabled={!canControl} onClick={() => navigate(-1)} aria-label="Назад" title="Назад · ← / Page Up"><Icon name="left" size={22} /></button>
-          <button disabled={!canControl} onClick={() => navigate(1)} aria-label="Дальше" title="Дальше · → / Page Down / Пробел"><Icon name="right" size={22} /></button>
+          {canControl && data.next && <span className="screen-hint-next" aria-live="polite">{data.next}</span>}
+          <button disabled={!canControl} onClick={() => navigate(1)} aria-label="Дальше" title={`${data?.next ?? 'Дальше'} · → / Page Down / Пробел`}><Icon name="right" size={22} /></button>
           <span className="screen-hint-sep" aria-hidden />
         </>}
         <button onClick={toggleFs} aria-label={fs ? 'Выйти из полноэкранного режима' : 'Во весь экран'} title={`${fs ? 'Выйти из полноэкранного режима' : 'Во весь экран'} · F`}>

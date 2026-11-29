@@ -13,7 +13,8 @@ function Screen({ block, props, meta }: VisualCtx) {
   const [broken, setBroken] = useState(false);
   const photo = block.media?.kind === 'image' && block.media.url && !broken ? block.media : null;
   return (
-    <div className={`vis vis-map ${photo ? 'has-photo' : ''}`}>
+    // Композиция фото чередуется по номеру отрывка: широкая полоса внизу или кадр «в обрез» справа.
+    <div className={`vis vis-map ${photo ? `has-photo ${Math.floor((active + 1) / 2) % 2 ? 'photo-band' : 'photo-side'}` : ''}`}>
       {photo && <img className="map-photo" src={photo.url} alt={photo.alt ?? ''} width={768} height={1296} onError={() => setBroken(true)} />}
       <div className="map-top">
         <span className="map-index">{active >= 0 ? `${String(active + 1).padStart(2, '0')} / ${String(segs.length).padStart(2, '0')}` : ''}</span>
@@ -37,7 +38,7 @@ function Screen({ block, props, meta }: VisualCtx) {
 
 export const passageMap: VisualDef = {
   label: 'Заголовок секции с картой главы',
-  description: 'Крупный заголовок и шкала стихов главы из «Ключевых мыслей по отрывкам». props.active — номер текущего отрывка (с 0). Фотография блока (media, image) показывается справа от заголовка.',
+  description: 'Заголовок секции и шкала стихов главы из «Ключевых мыслей по отрывкам». props.active — номер текущего отрывка (с 0). Фотография блока (media, image): широкая полоса внизу или кадр справа — чередуются по номеру отрывка.',
   example: { active: 0 },
   Screen,
 };

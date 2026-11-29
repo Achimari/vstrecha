@@ -4,7 +4,7 @@ import type { Results as R } from '../../shared/activities.ts';
 const pct = (n: number, total: number) => (total ? Math.round((n / total) * 100) : 0);
 
 /** Результаты всех раундов. Если раундов несколько — показывается сравнение «до / после». */
-export function Results({ results, rounds, compact }: { results: R[]; rounds: (string | undefined)[]; compact?: boolean }) {
+export function Results({ results, rounds, compact, details }: { results: R[]; rounds: (string | undefined)[]; compact?: boolean; details?: Record<string, string> }) {
   const last = results[results.length - 1];
   const prev = results.length > 1 ? results[results.length - 2] : null;
   const cls = `res ${compact ? 'res-compact' : ''}`;
@@ -13,7 +13,7 @@ export function Results({ results, rounds, compact }: { results: R[]; rounds: (s
     case 'scale': return <div className={cls}><Scale r={last} /></div>;
     case 'texts': return <div className={cls}><Texts r={last} /></div>;
     case 'words': return <div className={cls}><Words r={last} /></div>;
-    case 'sort': return <div className={cls}><Sort r={last} prev={prev?.type === 'sort' ? prev : null} labels={rounds} /></div>;
+    case 'sort': return <div className={cls}><Sort r={last} prev={prev?.type === 'sort' ? prev : null} labels={rounds} details={details} /></div>;
     case 'rank': return <div className={cls}><Rank r={last} /></div>;
     default: return null;
   }
@@ -90,10 +90,11 @@ function Words({ r }: { r: Extract<R, { type: 'words' }> }) {
   );
 }
 
-function Sort({ r, prev, labels }: { r: Extract<R, { type: 'sort' }>; prev: Extract<R, { type: 'sort' }> | null; labels: (string | undefined)[] }) {
+function Sort({ r, prev, labels, details }: { r: Extract<R, { type: 'sort' }>; prev: Extract<R, { type: 'sort' }> | null; labels: (string | undefined)[]; details?: Record<string, string> }) {
   const share = (counts: number[]) => { const t = counts.reduce((a, b) => a + b, 0); return counts.map((c) => (t ? c / t : 0)); };
+  const withDetails = !!details && Object.keys(details).length > 0;
   return (
-    <div className="res-sort">
+    <div className={`res-sort ${withDetails ? 'with-details' : ''}`}>
       <div className="res-sort-head">
         <span>{r.categories[0]}</span>
         {prev && <span className="res-legend"><span><i className="sw sw-prev" />{labels[labels.length - 2] ?? 'До'}</span><span><i className="sw" />{labels[labels.length - 1] ?? 'После'}</span></span>}
@@ -106,7 +107,7 @@ function Sort({ r, prev, labels }: { r: Extract<R, { type: 'sort' }>; prev: Extr
         const shift = before ? Math.round((now[0] - before[0]) * 100) : 0;
         return (
           <div key={c.id} className="res-sort-row">
-            <div className="res-sort-label">{c.text}{before && shift !== 0 && <em className={shift < 0 ? 'down' : 'up'} title="Изменение после раскрытия подробностей">{shift > 0 ? `← ${shift}%` : `${-shift}% →`}</em>}</div>
+            <div className="res-sort-label">{c.text}{before && shift !== 0 && <em className={shift < 0 ? 'down' : 'up'} title="Изменение после раскрытия подробностей">{shift > 0 ? `← ${shift}%` : `${-shift}% →`}</em>}{details?.[c.id] && <small>{details[c.id]}</small>}</div>
             <div className="res-split-wrap">
               {before && <Split shares={before} prev />}
               <Split shares={now} />

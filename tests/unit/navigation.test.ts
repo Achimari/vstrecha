@@ -20,7 +20,7 @@ test('с обложки переходим к первому публичном�
   assert.equal(s.stage.blockId, 'b1-illusion');
   assert.equal(s.cursor, 'b1-illusion');
   assert.equal(s.stage.step, 0);
-  assert.deepEqual(s.runs, {}); // Навигация не открывает голосование.
+  assert.deepEqual(s.runs, {}); // До начала встречи навигация не открывает голосование (после — см. live.test.ts).
 
   const skipped = fresh();
   skipped.skipped.push('b1-illusion');

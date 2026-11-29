@@ -2,8 +2,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api } from '../lib/api.ts';
 import { navigate } from '../lib/router.tsx';
-import { allBlocks, onScreen, ONE_ITEM_TYPES, type Meeting } from '../../shared/schema.ts';
-import { applyCommand, newSession, stepCount, toScreen, type SessionState } from '../../shared/session.ts';
+import { allBlocks, onScreen, type Meeting } from '../../shared/schema.ts';
+import { applyCommand, newSession, toScreen, type SessionState } from '../../shared/session.ts';
 import { Stage } from '../stage/Stage.tsx';
 import { Icon } from '../ui/icons.tsx';
 import { toastError } from '../ui/kit.tsx';
@@ -21,16 +21,9 @@ function Walk({ m }: { m: Meeting }) {
   const idx = s.stage.kind === 'block' ? blocks.findIndex((b) => b.id === s.stage.blockId) : -1;
   const cur = blocks[idx];
 
-  const next = () => {
-    if (cur && ONE_ITEM_TYPES.includes(cur.type) && (s.stage.item ?? 0) < (cur.items?.length ?? 0) - 1) return cmd({ type: 'item', index: (s.stage.item ?? 0) + 1 });
-    if (cur && s.stage.step < stepCount(cur)) return cmd({ type: 'step', delta: 1 });
-    if (blocks[idx + 1]) cmd({ type: 'show', blockId: blocks[idx + 1].id });
-  };
-  const prev = () => {
-    if (cur && s.stage.step > 0) return cmd({ type: 'step', delta: -1 });
-    if (idx > 0) cmd({ type: 'show', blockId: blocks[idx - 1].id });
-    else cmd({ type: 'stage', kind: 'cover' });
-  };
+  // Тот же переход, что у кликера на живой встрече (предпросмотр — встреча не начата, голосований нет).
+  const next = () => cmd({ type: 'navigate', delta: 1 });
+  const prev = () => cmd({ type: 'navigate', delta: -1 });
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
       if (['ArrowRight', ' ', 'PageDown'].includes(e.key)) { e.preventDefault(); next(); }

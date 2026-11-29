@@ -66,6 +66,9 @@ export const storage = {
   set(key: string, value: unknown) {
     try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* недоступно — не критично */ }
   },
+  del(key: string) {
+    try { localStorage.removeItem(key); } catch { /* недоступно — не критично */ }
+  },
 };
 
 export const download = (name: string, text: string, type = 'text/plain') => {

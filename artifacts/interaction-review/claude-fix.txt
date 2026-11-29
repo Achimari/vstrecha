@@ -1,0 +1,91 @@
+Repair the live interaction flow and participant navigation in the existing «Встреча» app. Implement and verify the changes, rather than stopping at a plan. The user explicitly wants:
+1. Activities to start automatically when the presenter reaches them.
+2. Graphs to update LIVE as votes arrive.
+3. A person on a phone to be able to review the previous slide.
+
+This functional work comes before the presentation redesign in artifacts/presentation-review/claude-redesign.txt. Preserve the working projector arrow/clicker controls and all existing meeting content.
+
+READ THE CURRENT CODE FIRST
+Read CLAUDE.md, DESIGN_SYSTEM.md, ARCHITECTURE.md, the meeting/activity documentation if present, shared/session.ts, shared/activities.ts, shared/schema.ts, server/index.ts, server/store.ts, src/pages/Screen.tsx, Leader.tsx, Participant.tsx, Preview.tsx, src/activities/PhoneInput.tsx, Results.tsx, src/stage/Stage.tsx, the visuals registry and existing unit/E2E tests. Inspect the actual current files: another change may have landed after this audit.
+
+CONFIRMED BASELINE — evidence in artifacts/interaction-review
+A. The projector's navigate command advances to b1-illusion, but runView remains phase='ready'. PhoneInput renders only when phase='open'. Submissions before manual activation are rejected with «Приём ответов закрыт». A second clicker press can reveal the measured illusion while the poll is still unopened. This was reproduced through both the reducer and actual browser windows.
+B. Manually sending activity/open enables three phone options and accepts a vote. The inspected path is a missing lifecycle connection, not evidence that every input handler is broken.
+C. runView only publishes results during results/extra phases. Stage's hasAnswers checks run.results, and the phone's results branch also checks results/extra. Live charts require coordinated projection AND rendering changes, not just a CSS adjustment.
+D. ParticipantView has only current block/run metadata, with no presentation history. Screen-only questions produce phone block=null and the waiting screen. publicBlock deliberately strips question-list items for phones. Participant.tsx has no Previous/Next/Return-to-live controls. Browser history cannot provide the requested slide review.
+E. A separate two-participant bug is confirmed: in round two of b3-sort, phone A changes an unfinished category selection; phone B submits an answer; the resulting SSE update replaces run.prev with a fresh object, and Sort's useEffect([prev]) resets A's choices to the prior-round values. sort-draft-evidence.json and before/after screenshots demonstrate this.
+
+DELIVERY APPROACH
+Make small, verified increments: first activity lifecycle + live aggregates, then personal history + stable drafts, then any small UI polish needed for these flows. The app remains Russian. Keep state transitions in the shared session logic; do not independently implement conflicting rules in Screen, Leader and Preview.
+
+1. AUTOMATIC ACTIVITY ACTIVATION
+Publishing an activity slide during a RUNNING meeting should atomically show the correct block and open its initial response round when it is first entered. Merely selecting a block in the outline, opening the editor, or previewing must not start a real round.
+
+Apply this consistently when publishing through the projector clicker/Next button and «На экран» in the presenter UI. A presenter should not need to switch windows and discover another «Запустить активность» button. An existing explicit start/reopen control can remain useful, but it is not required for a fresh activity.
+
+Revisiting a previous activity must preserve its round, answers, revealed information and closed state. Do not reset or reopen a completed/closed round just because it is displayed again. A phase='ready' activity whose first round has never opened is still fresh even if its slide was displayed before; do not use done[] as the activity lifecycle flag. Reopen/reset must be deliberate actions. Reflection and discussion activities do not accept public responses; keep them separate. No-phone mode must continue to work as a spoken discussion without waiting for phone submissions.
+
+Ready/paused/ended must be clear: ready offers an explicit meeting-start action from the presenter experience; paused blocks submission and offers Resume; ended cannot reopen a round. Opening a preview or audience link alone must not start a meeting. Normal publishing during running state is what automatically activates a fresh activity.
+
+Do not let routine Next/Space reveal an experiment's answer while its poll is still awaiting votes. Define a predictable forward flow: publish/open → collect votes with live graphs → close voting → advance explanation/reveals or the next planned round → move on. Polls need a close/continue action even with zero votes. The sort activity must support both configured rounds, preserve prior responses for comparison, and reveal extra details only at the intended transition. Provide an explicit skip action so a presenter is not trapped in an activity.
+
+Keep small context-aware controls in the presentation window for the logged-in presenter, with labels reflecting the current action. Use the same canonical transition rules for keyboard, clicker and on-screen controls. Handle repeated/rapid input without opening the wrong round, double-submitting commands, or skipping hidden explanations. Commands should identify the intended block/round when that is necessary to reject stale actions.
+
+When the presenter leaves an open activity, define and enforce reception closure while retaining its answers. Phone UI and server validation must agree; never display a live Submit button for a block that the server considers inactive.
+
+2. LIVE GRAPHS — EXPLICIT USER REQUIREMENT
+The user chose “Update live as votes arrive”, not “wait until voting closes”. Implement that as the default behavior for the meeting's response activities.
+
+As accepted responses arrive, broadcast safe aggregates and update the projector graph without requiring a manual «Показать результаты». Poll/agree/dilemma need readable counts or proportions; sort needs per-card category distributions and the planned before/after comparison; other numeric/ranking kinds should use their existing aggregate visualizations. Maintain category colors, labels and totals across updates. Do not show a spinner or empty broken chart for zero responses; use a clear zero-response state and transition cleanly to the first vote. Avoid NaN/Infinity and fake sample counts in the actual product.
+
+Use public aggregate functions, never raw responses, participant IDs, tokens or nicknames. Live aggregate counts are intentionally visible under the new requirement, but correct-answer explanations, extra scenario details, future rounds, private reflection text and unapproved free text remain protected. Preserve moderation for MODERATED activity kinds. One participant voting does not authorize disclosure of all pending free-text answers.
+
+Respect resultsOnPhones: where enabled, phones can receive and view the safe live aggregate without losing their response form or submitting automatically; after submitting, show confirmation with the live aggregate where appropriate. Where disabled, keep results off phones. Projector live charts and phone visibility are separate concerns.
+
+Update runView / toScreen / toParticipant and the renderer together, or introduce a small explicit live-aggregate field if that keeps the contract clearer. Do not simply publish the whole internal Run or SessionState. The old tests expecting ALL open-phase results to be null describe the prior behavior; replace the relevant assertions with the new safe-aggregate contract while retaining hidden-detail, moderation and privacy coverage.
+
+3. PHONE HISTORY: REVIEW PUBLISHED CONTENT WITHOUT CONTROLLING THE ROOM
+Add clear «Назад», «Дальше» within published history, and «К текущему» / «К прямому эфиру» controls on phones. Previous means the previous audience-visible slide/question, not a previous SSE message or browser route.
+
+Default to following the live presentation. When the participant goes back, keep their personal review position while the presenter advances. Show a compact “earlier slide” state and a return-to-current action. If a new active task opens, show an unobtrusive actionable cue; do not silently erase the participant's reading position or draft.
+
+The phone's review cursor must never send a global navigate/show/cursor command or rewind the projector or another participant. Audience links and participant tokens still cannot call presenter commands. Only the presenter controls the room.
+
+Make previously published audience content available for review, including the question/Scripture/image content the user expects. The current participant block field only includes phone-eligible material, so adding a Back button to that field alone is insufficient. Define a separate sanitized review/publication channel if needed; do not change a leader-only block into public content or dump every future slide into the participant payload.
+
+Publish/capture sanitized content only when the presenter actually shows it, at its permitted reveal state. Keep the same privacy boundary as publicBlock/publicActivity, and audit visual props that may contain unrevealed explanations. An archive must not reconstruct previously shown slides from raw private meeting data with their maximum reveal step. Future questions, leader notes, sources marked private, hidden details and unmoderated text must never appear in it.
+
+Use stable logical entry identities for block + question/page/round as appropriate. A new vote, online count, clock tick or SSE revision must not create another “slide”. Progressive public reveals may update the corresponding published entry while preserving the disclosure boundary. Bound the archive; do not accumulate full SessionState snapshots.
+
+Provide a safe persistence/reconnect strategy so reload does not unexpectedly erase the published review material. Add new persisted fields compatibly for existing sessions. Existing sessions without an archive may start collecting from their current published state; do not pretend to know the full reveal history by reading done[]. Explain that limitation clearly in the handoff.
+
+Historical slides are read-only with respect to closed or inactive response rounds. Reviewing a previous poll must not resubmit, change an accepted answer, or reopen it. To answer a currently open activity, return to its live state. The server must continue to reject stale block/round submissions and duplicates. Clearing participant/answer data must invalidate or redact the corresponding cached response information consistently.
+
+4. DRAFT STABILITY
+Fix the confirmed sort reset: initialize prior-round values once per logical activity/round, not whenever a parsed SSE object has a new reference. Key drafts by session, block, round and participant where appropriate. Preserve unfinished selections across unrelated SSE updates, history browsing, reconnection and return to live. Never auto-submit restored drafts. A deliberate round/reset action may initialize the new round once; a different participant answering may not.
+
+Check the other input kinds for the same class of problem. Keep private reflection notes local to their owner/device and out of server history. Preserve the existing local reflection content. Failed submissions need a visible recoverable error and must not clear a user's choices.
+
+REGRESSION TESTS REQUIRED
+Write tests that fail on the current bugs before applying the fixes. The existing tests/unit/navigation.test.ts explicitly asserts that navigation creates no voting run; revise those assertions because automatic activation is now requested. Keep all other meaningful coverage.
+
+Test with presenter + projector + TWO independently authenticated participant contexts:
+- Start the running meeting, press Next to the first poll: both phones immediately receive working answer options.
+- A votes: the graph shows one accepted answer immediately; B votes: the graph updates to two without manual results commands. Do not fabricate user response data.
+- Phones can submit once per open round; reload and rapid taps do not double-submit; stale/closed/paused/ended submissions remain rejected.
+- Next does not reveal the illusion before the intended voting-close/explanation transition.
+- Sort first round → details → second round → live/comparative graph works with the configured reveal gates.
+- In round two, A edits a draft, B submits, and A's exact draft remains unchanged. Test the case that currently resets it.
+- After two or more published slides/questions, A goes Back: only A's local reading state changes. B and the projector remain live. New live content arrives while A is reading; returning to live is one clear action.
+- History distinguishes individual questions/pages where expected, deduplicates response-count updates, survives the chosen reload/reconnect behavior, and contains no future/hidden/private information.
+- Archived activities cannot accept stale answers; current drafts survive a review round trip; private reflection text never reaches any public/history endpoint.
+- Test resultsOnPhones=false and moderation with pending/approved text. Live numeric aggregates must not weaken these boundaries.
+- Unauthenticated audience screen and participant tokens still receive 401/403 when attempting presenter commands.
+- Verify no-phone mode, zero responses, image loading, light/dark slides and the existing clicker sequence.
+
+Run npm run check, npm test, npm run build and npm run test:e2e. Inspect a real phone viewport (390×844) and real projector window. Use an isolated DATA_DIR and port; do not overwrite the saved meeting or user's active sessions for tests.
+
+Before starting a server, inspect occupied ports. The user has already hit EADDRINUSE on port 3000. Do not launch a duplicate app instance or leave your temporary server running. If applying a server-code fix to the running local app, coordinate the necessary restart without losing persisted session state or changing credentials, and state which windows need refreshing.
+
+DELIVER
+Finish the implementation, show the successful two-phone/clicker scenario, report tests and any migration limitation, and briefly explain the repaired lifecycle, live aggregate visibility and independent phone history. Then apply the separate visual redesign prompt if that is also being executed.

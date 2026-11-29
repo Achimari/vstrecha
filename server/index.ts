@@ -7,7 +7,7 @@ import crypto from 'node:crypto';
 import QRCode from 'qrcode';
 import { Meeting, uid, meetingStats } from '../shared/schema.ts';
 import {
-  Command, applyCommand, newSession, submitAnswer, toParticipant, toScreen, runResults, findBlock,
+  Command, applyCommand, newSession, submitAnswer, toParticipant, toScreen, runResults, findBlock, plan, historyFor,
   type SessionState, type Join,
 } from '../shared/session.ts';
 import * as store from './store.ts';
@@ -82,14 +82,14 @@ const joinOf = (s: SessionState): Join => ({ code: s.code, url: `${s.joinBase ??
 
 /* ---------- SSE ---------- */
 
-interface Client { res: http.ServerResponse; role: 'leader' | 'screen' | 'participant'; pid?: string }
+interface Client { res: http.ServerResponse; role: 'leader' | 'screen' | 'participant'; pid?: string; leader?: boolean }
 const clients = new Map<string, Set<Client>>();
 const queued = new Set<string>();
 
 const online = (code: string) => new Set([...(clients.get(code) ?? [])].filter((c) => c.role === 'participant').map((c) => c.pid)).size;
 
 function leaderView(s: SessionState) {
-  const { meeting: _m, participants, ...rest } = s;
+  const { meeting: _m, participants, history: _h, ...rest } = s;
   const results: Record<string, unknown> = {};
   for (const [id, run] of Object.entries(s.runs)) {
     const b = findBlock(s.meeting, id);
@@ -101,7 +101,11 @@ function leaderView(s: SessionState) {
 
 function viewFor(s: SessionState, c: Client) {
   if (c.role === 'leader') return leaderView(s);
-  if (c.role === 'screen') return toScreen(s, online(s.code), joinOf(s));
+  if (c.role === 'screen') {
+    // Подсказку «что сделает Дальше» видит только окно проектора вошедшего ведущего, не зрительская ссылка.
+    const p = c.leader ? plan(s, 1) : null;
+    return { ...toScreen(s, online(s.code), joinOf(s)), next: p?.cmd.type === 'activity' ? p.label : null };
+  }
   return toParticipant(s, c.pid!);
 }
 
@@ -128,8 +132,9 @@ function stream(req: http.IncomingMessage, res: http.ServerResponse, s: SessionS
   let c: Client;
   if (role === 'leader') { requireLeader(req); c = { res, role }; }
   else if (role === 'screen') {
-    if (!isLeader(req) && url.searchParams.get('key') !== s.screenKey) fail(403, 'Нет доступа к экрану презентации');
-    c = { res, role };
+    const leader = isLeader(req);
+    if (!leader && url.searchParams.get('key') !== s.screenKey) fail(403, 'Нет доступа к экрану презентации');
+    c = { res, role, leader };
   } else {
     const pid = pidByToken(s, url.searchParams.get('token')) ?? fail(403, 'Подключитесь к встрече заново');
     c = { res, role: 'participant', pid };
@@ -324,6 +329,13 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
       s.participants[pid] = { token: token(), nick, joinedAt: Date.now() };
       changed(s);
       return send(res, 201, { token: s.participants[pid].token });
+    }
+
+    case 'GET /live/:code/history': {
+      // Личная история телефона: только показанное, в раскрытом на тот момент виде, плюс свои ответы участника.
+      const s = getSession(p[1]);
+      const pid = pidByToken(s, url.searchParams.get('token')) ?? fail(403, 'Подключитесь к встрече заново');
+      return send(res, 200, { rev: s.historyRev ?? 0, entries: historyFor(s, pid!) });
     }
 
     case 'POST /live/:code/answer': {

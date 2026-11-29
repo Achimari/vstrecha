@@ -1,0 +1,75 @@
+Improve the audience presentation of «Встреча», especially «В чём правда, брат?» (Philippians 3). The user finds the presentation visually weak. Implement a deliberate visual redesign using the existing React/TypeScript/CSS architecture.
+
+First complete artifacts/interaction-review/claude-fix.txt if those interaction changes are still outstanding. Preserve automatic activity activation, the agreed graph-visibility policy, participant review navigation, and the recently fixed projector clicker controls. Do not replace newer source with files from an audit or backup.
+
+Read CLAUDE.md, DESIGN_SYSTEM.md, ARCHITECTURE.md, shared/schema.ts, shared/session.ts, src/stage/Stage.tsx, src/stage/fit.ts, src/visuals/*, src/activities/Results.tsx and the presentation/phone CSS. Inspect the actual current browser. The baseline screenshots in artifacts/presentation-review/screenshots show representative states; screenshots 18 and 19 contain three artificial fixture responses, not real results.
+
+OBSERVED DESIGN PROBLEMS
+- Section titles use 150 px Literata; photo sections use 120 px. The no-photo heading occupies about 294 px vertically, and “Когда плюс становится минусом” occupies 353 px in three lines.
+- The long discussion question uses 84 px serif text across 1560 px. Scripture uses a 1560 px paragraph at 46 px with multiple verses flowing together. The typography makes questions feel heavy and Scripture hard to scan.
+- Every section repeats a chapter ruler while another ruler remains at the bottom. Most pages use similar large-left-text compositions.
+- Both new section photographs are very tall right-hand panels. They are relevant assets, but the photo placement feels attached to the layout rather than composed with it.
+- The illusion voting rail occupies a third of the slide. Repeated instructions, code/address, status and large option boxes compete with the experiment.
+- Sort cards become dense when details appear; detail text is only 25 px before the whole stage is scaled down. Diagram peripheral labels also become small.
+- The Greek word on the direction slide dominates the explanation; the left comparison becomes too dim. The conclusion has a large repeated title, two prelude lines and a long question competing at the same time.
+- Each new question/page remounts a 700 ms blur/translate transition and 800 ms child entrances, some delayed up to 270 ms. Fast clicker input can show overlapping text. Waiting dots look like loading even when the presenter is deliberately holding a reveal.
+- The sampled text remains within the 1920×1080 canvas. This is principally a hierarchy, readability and pacing problem, not a request to fix overflow by globally shrinking fonts.
+
+RESEARCH REFERENCES — borrow principles, not whole templates
+1. Pitch: clear editorial hierarchy and varied slide compositions. Public gallery: https://pitch.com/templates/ and https://pitch.com/templates/collections/Design
+2. Gamma: deliberate image fit, focal point, left/right/top/no-image choices and content widths. https://help.gamma.app/en/articles/11969695-how-do-i-style-slides-and-adjust-layout-settings-in-my-gamma
+3. Mentimeter: clear question/response layouts and configurable text/image arrangement. https://help.mentimeter.com/en/articles/4622264-customize-the-layout-and-colors-of-your-slide
+4. Apple Keynote: continuity through purposeful object movement. https://support.apple.com/en-il/guide/keynote/tanff5ae749e/mac
+5. BibleProject Philippians: passage-specific visual explanation. https://bibleproject.com/videos/philippians/
+6. Duarte: one main message and visuals that direct attention. https://www.duarte.com/training/presentation-design-training/
+
+The audit uses public references, not a claim of hands-on testing of paid editors. A visual system combining editorial restraint, clear interactive questions and meaningful explanatory diagrams is the proposed direction.
+
+DESIGN DIRECTION
+Keep the warm charcoal / paper / orange identity and the «Мерило» idea. Use Onest for questions, activity instructions, controls, chart labels and reflection prompts; reserve Literata for Scripture, the opening title and a few meaningful quotations. JetBrains Mono remains appropriate for references, codes and small numeric metadata. All visible copy remains Russian.
+
+Keep the 1920×1080 scaled stage. Establish one safe-area grid with approximately 96–112 px side margins, a quiet 28–32 px metadata line and consistent alignment. Use the existing theme variables; dark and light are complete audience modes, not arbitrary alternating backgrounds.
+
+Suggested starting sizes at native canvas scale, to be adjusted through actual screenshots:
+- Opening display title: 104–124 px, one dominant title and the optical motif.
+- Section titles: 88–104 px, normally two or three balanced lines.
+- Questions: 76–92 px Onest, line-height around 1.12–1.18; constrain reading width around 1200–1400 px.
+- Scripture: 56–64 px Literata with clear verse breaks and a narrower reading column. Rebalance pagination rather than reducing important text below a readable size.
+- Main ideas: 64–80 px, one dominant statement. Reserve emphasis for the key contrast without changing the words.
+- Meaningful chart/diagram labels: aim for 32–40 px effective size after SVG transforms; supporting detail generally 28–32 px or more where layout permits.
+
+These numbers are initial design targets, not a universal font-size formula. Measure line wrapping and final effective SVG text size; do not rely only on string-length thresholds. Never clip, ellipsize or silently delete Scripture or public questions to make a slide fit.
+
+DESIGN A SMALL FAMILY OF LAYOUTS
+1. Cover/join: opening title + accurate optical motif; joining instructions secondary. Keep the dedicated QR screen clear and legible with generous contrast and a scannable white quiet zone.
+2. Section divider: compact passage/index metadata, moderate display title and optional integrated photography. Vary the composition intentionally across image sections: e.g. a wider ledger crop anchored lower in the composition, a stronger geometric track crop. Use the image focal point deliberately. A quiet section without an image is valid.
+3. Scripture: preserve verse text and numbering; use paragraph/verse grouping and measured line length. Preserve individual-verse focus and page navigation. If pagination rules change, update the canonical shared rule so screen, preview and clicker agree.
+4. Question/reflection: one clear Onest prompt with a small context line and restrained progress. Avoid extra cards, framing or decorative imagery around long questions.
+5. Activity: large primary stimulus/question, compact participation cue, readable choices. Remove duplicate instruction headings. Make the graph the dominant response visual as appropriate to the functional prompt; use stable categories and scales, labels and counts, not color alone.
+6. Diagrams/comparisons: use purposeful relationships, strong label hierarchy and consistent stroke weight. Keep the illusion mathematically correct and its reveal gated appropriately. Make orbit comparisons legible; size διώκω as a supporting anchor so its explanation and changed direction lead the narrative. Keep both sides readable after reveal.
+7. Main idea/conclusion: one visual focus per reveal state. When the final question is revealed, quiet or replace already-shown prelude lines so they do not compete; preserve access to their published content. A deliberately held reveal should look intentional, not like an infinite loading spinner.
+
+Keep a single subtle section-progress treatment on normal slides. Use a full ruler only where it explains measurement or the chapter structure. Remove doubled rulers. Avoid applying one fixed photograph-plus-text template to every section.
+
+MOTION
+Treat routine question/page changes as an immediate content update or a brief opacity transition, about 120–200 ms. Ordinary slide changes can use a restrained 180–250 ms transition without stacked blur and rise. Keep slower movement only when it explains a change, such as the direction arrow or orbit relationship. Update the written design system if these budgets change.
+
+Transitions must tolerate rapid forward/back input. Do not let retiring layers obscure the current question or leave duplicate interactive elements. Reduced motion should remove positional motion and decorative loops. Keep logical reveal gates independent of CSS visibility and animation completion.
+
+ASSETS AND ARCHITECTURE
+Reuse public/media/gain-loss-ledger.webp, running-track.webp and merilo-still-life.webp where they fit. The cover asset is only 458×200 and belongs in the library; do not stretch it into a full-screen photograph. Generate a new larger sibling asset only if a full-slide composition needs one; preserve the existing assets and attribution records. Keep meaningful text as HTML/SVG, not baked into a generated slide image.
+
+Scope styling and rendering to the presentation where appropriate; do not accidentally restyle library .idea, presenter notes or phone inputs through global selectors. Shared Stage must continue to render screen, preview and editor previews consistently. Do not hardcode the meeting ID or title as layout logic. Keep schema additions optional and backward compatible if composition metadata is needed.
+
+Preserve all 55 blocks, original notes/source, Scripture wording, questions, IDs, answer rules, private reflections, visibility boundaries, automatic activity behavior, reveal state, SSE synchronization and saved-session recovery. Public rendering must never receive the entire private meeting. Do not add scores, rankings, fake participants or theological interpretations through decorative copy.
+
+VALIDATION AND DELIVERY
+Implement a few representative layouts first: chapter divider, long question, Scripture and an activity with a graph. Validate them before extending the family. Do not stop at an unimplemented design proposal.
+
+Inspect 1920×1080 and a real 1280×720 presentation window, light/dark, reduced motion and rapid clicker use. Include actual states: cover, QR, long question, Scripture page/focused verse, hidden/revealed main idea, poll open/zero/one/many responses, agreement graph, sort round one/details/round-two comparison, dilemma, orbit, direction, convergence and final question. Check image failures and long real Russian strings.
+
+Retain meaningful privacy and functional test coverage. Use .layer.in or another explicit current-layer selector when tests inspect a transitioning slide, rather than deleting assertions that catch problems. Add targeted tests only for changed behavior. Run npm run check, npm test, npm run build and npm run test:e2e.
+
+The user has already encountered EADDRINUSE on port 3000. Inspect listeners before starting anything, use an isolated test port and DATA_DIR, stop only your temporary processes, and do not leave another app instance occupying port 3000. Do not restart, end or overwrite the user's active meeting just to create screenshots.
+
+Deliver before/after screenshots, a concise explanation of the final visual decisions, checks run, and remaining limitations. Preserve the completed interaction fixes while improving the visual system.

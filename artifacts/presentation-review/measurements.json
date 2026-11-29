@@ -1,0 +1,762 @@
+{
+  "date": "2026-11-29",
+  "viewport": {
+    "width": 1920,
+    "height": 1080
+  },
+  "errors": [],
+  "samples": [
+    {
+      "name": "01-cover",
+      "texts": [
+        {
+          "tag": "H1",
+          "class": "cover-title",
+          "text": "В чём правда, брат?",
+          "fontSize": "124px",
+          "lineHeight": "121.52px",
+          "width": 940,
+          "height": 243,
+          "bottom": 553,
+          "left": 132,
+          "outside": false
+        },
+        {
+          "tag": "P",
+          "class": "cover-sub",
+          "text": "Дискуссия по третьей главе Послания к Филиппийцам",
+          "fontSize": "36px",
+          "lineHeight": "48.6px",
+          "width": 820,
+          "height": 97,
+          "bottom": 686,
+          "left": 132,
+          "outside": false
+        }
+      ]
+    },
+    {
+      "name": "02-section-without-photo",
+      "texts": [
+        {
+          "tag": "H1",
+          "class": "map-heading",
+          "text": "А если моя правда — неправда?",
+          "fontSize": "150px",
+          "lineHeight": "147px",
+          "width": 1560,
+          "height": 294,
+          "bottom": 561,
+          "left": 132,
+          "outside": false
+        }
+      ]
+    },
+    {
+      "name": "03-section-ledger",
+      "texts": [
+        {
+          "tag": "H1",
+          "class": "map-heading",
+          "text": "Когда плюс становится минусом",
+          "fontSize": "120px",
+          "lineHeight": "117.6px",
+          "width": 1040,
+          "height": 353,
+          "bottom": 590,
+          "left": 132,
+          "outside": false
+        }
+      ]
+    },
+    {
+      "name": "04-section-track",
+      "texts": [
+        {
+          "tag": "H1",
+          "class": "map-heading",
+          "text": "Куда направлена моя жизнь?",
+          "fontSize": "120px",
+          "lineHeight": "117.6px",
+          "width": 1040,
+          "height": 235,
+          "bottom": 531,
+          "left": 132,
+          "outside": false
+        }
+      ]
+    },
+    {
+      "name": "05-long-question",
+      "texts": [
+        {
+          "tag": "SPAN",
+          "class": "label",
+          "text": "Вопросы для дискуссии · 3 / 5",
+          "fontSize": "26px",
+          "lineHeight": "26px",
+          "width": 1656,
+          "height": 26,
+          "bottom": 367,
+          "left": 132,
+          "outside": false
+        },
+        {
+          "tag": "H2",
+          "class": "q-text",
+          "text": "Может ли многолетняя жизнь в церкви давать человеку ложную уверенность в своей праведности?",
+          "fontSize": "84px",
+          "lineHeight": "92.4px",
+          "width": 1560,
+          "height": 277,
+          "bottom": 701,
+          "left": 132,
+          "outside": false
+        }
+      ]
+    },
+    {
+      "name": "06-scripture",
+      "texts": [
+        {
+          "tag": "P",
+          "class": "scr-text",
+          "text": "3Ибо обрезание — мы, служащие Богу духом, и хвалящиеся Христом Иисусом, и не на плоть надеющиеся, 4хотя я могу надеяться",
+          "fontSize": "46px",
+          "lineHeight": "65.32px",
+          "width": 1560,
+          "height": 392,
+          "bottom": 765,
+          "left": 132,
+          "outside": false
+        }
+      ]
+    },
+    {
+      "name": "07-statement",
+      "texts": [
+        {
+          "tag": "SPAN",
+          "class": "label",
+          "text": "Утверждение 2 из 6",
+          "fontSize": "26px",
+          "lineHeight": "26px",
+          "width": 1656,
+          "height": 26,
+          "bottom": 373,
+          "left": 132,
+          "outside": false
+        },
+        {
+          "tag": "H2",
+          "class": "st-text",
+          "text": "Христианская жизнь должна приносить человеку больше приобретений, чем потерь.",
+          "fontSize": "82px",
+          "lineHeight": "88.56px",
+          "width": 1600,
+          "height": 266,
+          "bottom": 695,
+          "left": 132,
+          "outside": false
+        }
+      ]
+    },
+    {
+      "name": "08-main-idea",
+      "texts": [
+        {
+          "tag": "SPAN",
+          "class": "label",
+          "text": "Основная мысль",
+          "fontSize": "26px",
+          "lineHeight": "26px",
+          "width": 1656,
+          "height": 26,
+          "bottom": 343,
+          "left": 132,
+          "outside": false
+        },
+        {
+          "tag": "H2",
+          "class": "idea-text",
+          "text": "Наша уверенность в собственной праведности не делает нас праведными перед Богом. Основанием нашей надежды должен быть Хр",
+          "fontSize": "72px",
+          "lineHeight": "83.52px",
+          "width": 1560,
+          "height": 334,
+          "bottom": 725,
+          "left": 132,
+          "outside": false
+        }
+      ]
+    },
+    {
+      "name": "09-illusion-poll",
+      "texts": [
+        {
+          "tag": "H2",
+          "class": "vis-heading",
+          "text": "Какая горизонтальная линия длиннее?",
+          "fontSize": "56px",
+          "lineHeight": "61.6px",
+          "width": 1280,
+          "height": 235,
+          "bottom": 235,
+          "left": 0,
+          "outside": false
+        },
+        {
+          "tag": "SPAN",
+          "class": "label",
+          "text": "Голосование",
+          "fontSize": "26px",
+          "lineHeight": "26px",
+          "width": 510,
+          "height": 26,
+          "bottom": 138,
+          "left": 1338,
+          "outside": false
+        }
+      ]
+    },
+    {
+      "name": "10-sort-first-round",
+      "texts": [
+        {
+          "tag": "SPAN",
+          "class": "label",
+          "text": "Приобретение или потеря?",
+          "fontSize": "26px",
+          "lineHeight": "26px",
+          "width": 1656,
+          "height": 26,
+          "bottom": 138,
+          "left": 132,
+          "outside": false
+        },
+        {
+          "tag": "H2",
+          "class": "act-prompt",
+          "text": "Распределите события: приобретение или потеря?",
+          "fontSize": "64px",
+          "lineHeight": "69.12px",
+          "width": 1600,
+          "height": 138,
+          "bottom": 302,
+          "left": 132,
+          "outside": false
+        },
+        {
+          "tag": "B",
+          "class": "",
+          "text": "Получить повышение",
+          "fontSize": "34px",
+          "lineHeight": "39.1px",
+          "width": 349,
+          "height": 78,
+          "bottom": 586,
+          "left": 158,
+          "outside": false
+        },
+        {
+          "tag": "B",
+          "class": "",
+          "text": "Потерять друга",
+          "fontSize": "34px",
+          "lineHeight": "39.1px",
+          "width": 349,
+          "height": 39,
+          "bottom": 546,
+          "left": 577,
+          "outside": false
+        },
+        {
+          "tag": "B",
+          "class": "",
+          "text": "Заработать много денег",
+          "fontSize": "34px",
+          "lineHeight": "39.1px",
+          "width": 349,
+          "height": 78,
+          "bottom": 586,
+          "left": 995,
+          "outside": false
+        },
+        {
+          "tag": "B",
+          "class": "",
+          "text": "Стать популярным",
+          "fontSize": "34px",
+          "lineHeight": "39.1px",
+          "width": 349,
+          "height": 39,
+          "bottom": 546,
+          "left": 1414,
+          "outside": false
+        },
+        {
+          "tag": "B",
+          "class": "",
+          "text": "Проиграть спор",
+          "fontSize": "34px",
+          "lineHeight": "39.1px",
+          "width": 349,
+          "height": 39,
+          "bottom": 691,
+          "left": 158,
+          "outside": false
+        },
+        {
+          "tag": "B",
+          "class": "",
+          "text": "Расстаться с любимым человеком",
+          "fontSize": "34px",
+          "lineHeight": "39.1px",
+          "width": 349,
+          "height": 78,
+          "bottom": 730,
+          "left": 577,
+          "outside": false
+        },
+        {
+          "tag": "B",
+          "class": "",
+          "text": "Потерять уважение окружающих",
+          "fontSize": "34px",
+          "lineHeight": "39.1px",
+          "width": 349,
+          "height": 78,
+          "bottom": 730,
+          "left": 995,
+          "outside": false
+        },
+        {
+          "tag": "B",
+          "class": "",
+          "text": "Признать собственную неправоту",
+          "fontSize": "34px",
+          "lineHeight": "39.1px",
+          "width": 349,
+          "height": 117,
+          "bottom": 769,
+          "left": 1414,
+          "outside": false
+        }
+      ]
+    },
+    {
+      "name": "11-orbit",
+      "texts": [
+        {
+          "tag": "text",
+          "class": {},
+          "text": "Христос — часть моей жизни",
+          "fontSize": "36px",
+          "lineHeight": "normal",
+          "width": 571,
+          "height": 58,
+          "bottom": 917,
+          "left": 265,
+          "outside": false
+        },
+        {
+          "tag": "text",
+          "class": {},
+          "text": "Христос — центр моей жизни",
+          "fontSize": "36px",
+          "lineHeight": "normal",
+          "width": 582,
+          "height": 58,
+          "bottom": 917,
+          "left": 1079,
+          "outside": false
+        }
+      ]
+    },
+    {
+      "name": "12-direction",
+      "texts": [
+        {
+          "tag": "SPAN",
+          "class": "dir-text",
+          "text": "по ревности — гонитель Церкви Божией",
+          "fontSize": "32px",
+          "lineHeight": "41.6px",
+          "width": 508,
+          "height": 83,
+          "bottom": 652,
+          "left": 132,
+          "outside": false
+        },
+        {
+          "tag": "SPAN",
+          "class": "dir-text",
+          "text": "стремлюсь к цели, к почести вышнего звания Божия во Христе Иисусе",
+          "fontSize": "32px",
+          "lineHeight": "41.6px",
+          "width": 508,
+          "height": 125,
+          "bottom": 672,
+          "left": 1280,
+          "outside": false
+        },
+        {
+          "tag": "P",
+          "class": "vis-caption dir-caption",
+          "text": "Изменилась направленность всей его жизни.",
+          "fontSize": "44px",
+          "lineHeight": "55px",
+          "width": 1272,
+          "height": 85,
+          "bottom": 797,
+          "left": 324,
+          "outside": false
+        }
+      ]
+    },
+    {
+      "name": "13-converge",
+      "texts": [
+        {
+          "tag": "P",
+          "class": "vis-caption conv-caption",
+          "text": "Во всех частях главы — одна и та же Личность",
+          "fontSize": "44px",
+          "lineHeight": "55px",
+          "width": 1920,
+          "height": 85,
+          "bottom": 970,
+          "left": 0,
+          "outside": false
+        }
+      ]
+    },
+    {
+      "name": "14-conclusion",
+      "texts": [
+        {
+          "tag": "H1",
+          "class": "concl-heading",
+          "text": "В чём правда, брат?",
+          "fontSize": "120px",
+          "lineHeight": "120px",
+          "width": 1656,
+          "height": 120,
+          "bottom": 333,
+          "left": 132,
+          "outside": false
+        },
+        {
+          "tag": "P",
+          "class": "",
+          "text": "Недостаточно просто ответить: «Во Христе».",
+          "fontSize": "44px",
+          "lineHeight": "59.4px",
+          "width": 1656,
+          "height": 59,
+          "bottom": 432,
+          "left": 132,
+          "outside": false
+        },
+        {
+          "tag": "P",
+          "class": "",
+          "text": "Нужно задать себе ещё один вопрос:",
+          "fontSize": "44px",
+          "lineHeight": "59.4px",
+          "width": 1656,
+          "height": 59,
+          "bottom": 492,
+          "left": 132,
+          "outside": false
+        },
+        {
+          "tag": "H2",
+          "class": "concl-text",
+          "text": "Если Христос действительно является истиной, готов ли я строить на Нём свою жизнь даже тогда, когда это противоречит мои",
+          "fontSize": "62px",
+          "lineHeight": "74.4px",
+          "width": 1600,
+          "height": 298,
+          "bottom": 829,
+          "left": 132,
+          "outside": false
+        }
+      ]
+    },
+    {
+      "name": "15-join",
+      "texts": [
+        {
+          "tag": "SPAN",
+          "class": "label",
+          "text": "Подключайтесь с телефона",
+          "fontSize": "26px",
+          "lineHeight": "26px",
+          "width": 690,
+          "height": 26,
+          "bottom": 203,
+          "left": 892,
+          "outside": false
+        },
+        {
+          "tag": "P",
+          "class": "join-step",
+          "text": "Наведите камеру на QR-код или откройте",
+          "fontSize": "34px",
+          "lineHeight": "51px",
+          "width": 690,
+          "height": 51,
+          "bottom": 272,
+          "left": 892,
+          "outside": false
+        },
+        {
+          "tag": "P",
+          "class": "join-step",
+          "text": "и введите код",
+          "fontSize": "34px",
+          "lineHeight": "51px",
+          "width": 690,
+          "height": 51,
+          "bottom": 433,
+          "left": 892,
+          "outside": false
+        },
+        {
+          "tag": "P",
+          "class": "join-count",
+          "text": "0 участников подключено",
+          "fontSize": "32px",
+          "lineHeight": "48px",
+          "width": 690,
+          "height": 48,
+          "bottom": 697,
+          "left": 892,
+          "outside": false
+        },
+        {
+          "tag": "P",
+          "class": "join-note",
+          "text": "Без регистрации и без имени. Телефон не обязателен.",
+          "fontSize": "26px",
+          "lineHeight": "39px",
+          "width": 690,
+          "height": 39,
+          "bottom": 754,
+          "left": 892,
+          "outside": false
+        }
+      ]
+    },
+    {
+      "name": "16-sort-details",
+      "texts": [
+        {
+          "tag": "SPAN",
+          "class": "label",
+          "text": "Приобретение или потеря?",
+          "fontSize": "26px",
+          "lineHeight": "26px",
+          "width": 1656,
+          "height": 26,
+          "bottom": 138,
+          "left": 132,
+          "outside": false
+        },
+        {
+          "tag": "H2",
+          "class": "act-prompt",
+          "text": "Распределите события: приобретение или потеря?",
+          "fontSize": "64px",
+          "lineHeight": "69.12px",
+          "width": 1600,
+          "height": 138,
+          "bottom": 302,
+          "left": 132,
+          "outside": false
+        },
+        {
+          "tag": "B",
+          "class": "",
+          "text": "Получить повышение",
+          "fontSize": "34px",
+          "lineHeight": "39.1px",
+          "width": 349,
+          "height": 78,
+          "bottom": 497,
+          "left": 158,
+          "outside": false
+        },
+        {
+          "tag": "SPAN",
+          "class": "",
+          "text": "Повышение ты получил благодаря обману.",
+          "fontSize": "25px",
+          "lineHeight": "32.5px",
+          "width": 349,
+          "height": 65,
+          "bottom": 574,
+          "left": 158,
+          "outside": false
+        },
+        {
+          "tag": "B",
+          "class": "",
+          "text": "Потерять друга",
+          "fontSize": "34px",
+          "lineHeight": "39.1px",
+          "width": 349,
+          "height": 39,
+          "bottom": 458,
+          "left": 577,
+          "outside": false
+        },
+        {
+          "tag": "SPAN",
+          "class": "",
+          "text": "Друг перестал общаться с тобой из-за твоей веры.",
+          "fontSize": "25px",
+          "lineHeight": "32.5px",
+          "width": 349,
+          "height": 65,
+          "bottom": 535,
+          "left": 577,
+          "outside": false
+        },
+        {
+          "tag": "B",
+          "class": "",
+          "text": "Заработать много денег",
+          "fontSize": "34px",
+          "lineHeight": "39.1px",
+          "width": 349,
+          "height": 78,
+          "bottom": 497,
+          "left": 995,
+          "outside": false
+        },
+        {
+          "tag": "SPAN",
+          "class": "",
+          "text": "Деньги были заработаны нечестным способом.",
+          "fontSize": "25px",
+          "lineHeight": "32.5px",
+          "width": 349,
+          "height": 65,
+          "bottom": 574,
+          "left": 995,
+          "outside": false
+        },
+        {
+          "tag": "B",
+          "class": "",
+          "text": "Стать популярным",
+          "fontSize": "34px",
+          "lineHeight": "39.1px",
+          "width": 349,
+          "height": 39,
+          "bottom": 458,
+          "left": 1414,
+          "outside": false
+        },
+        {
+          "tag": "SPAN",
+          "class": "",
+          "text": "Популярность приобретена благодаря унижению других.",
+          "fontSize": "25px",
+          "lineHeight": "32.5px",
+          "width": 349,
+          "height": 65,
+          "bottom": 535,
+          "left": 1414,
+          "outside": false
+        },
+        {
+          "tag": "B",
+          "class": "",
+          "text": "Проиграть спор",
+          "fontSize": "34px",
+          "lineHeight": "39.1px",
+          "width": 349,
+          "height": 39,
+          "bottom": 679,
+          "left": 158,
+          "outside": false
+        },
+        {
+          "tag": "SPAN",
+          "class": "",
+          "text": "Ты проиграл спор, потому что признал свою неправоту.",
+          "fontSize": "25px",
+          "lineHeight": "32.5px",
+          "width": 349,
+          "height": 98,
+          "bottom": 788,
+          "left": 158,
+          "outside": false
+        },
+        {
+          "tag": "B",
+          "class": "",
+          "text": "Расстаться с любимым человеком",
+          "fontSize": "34px",
+          "lineHeight": "39.1px",
+          "width": 349,
+          "height": 78,
+          "bottom": 718,
+          "left": 577,
+          "outside": false
+        },
+        {
+          "tag": "SPAN",
+          "class": "",
+          "text": "Отношения требовали от тебя компромисса с Писанием.",
+          "fontSize": "25px",
+          "lineHeight": "32.5px",
+          "width": 349,
+          "height": 98,
+          "bottom": 827,
+          "left": 577,
+          "outside": false
+        },
+        {
+          "tag": "B",
+          "class": "",
+          "text": "Потерять уважение окружающих",
+          "fontSize": "34px",
+          "lineHeight": "39.1px",
+          "width": 349,
+          "height": 78,
+          "bottom": 718,
+          "left": 995,
+          "outside": false
+        },
+        {
+          "tag": "SPAN",
+          "class": "",
+          "text": "Ты потерял уважение людей, потому что отказался поступать так, как поступают они.",
+          "fontSize": "25px",
+          "lineHeight": "32.5px",
+          "width": 349,
+          "height": 130,
+          "bottom": 860,
+          "left": 995,
+          "outside": false
+        },
+        {
+          "tag": "B",
+          "class": "",
+          "text": "Признать собственную неправоту",
+          "fontSize": "34px",
+          "lineHeight": "39.1px",
+          "width": 349,
+          "height": 117,
+          "bottom": 757,
+          "left": 1414,
+          "outside": false
+        }
+      ]
+    }
+  ]
+}

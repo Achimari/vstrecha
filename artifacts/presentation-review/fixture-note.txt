@@ -1,0 +1,1 @@
+Screenshots 18 and 19 use three artificial responses created through the real API on an isolated temporary server. They are test fixtures, not actual meeting results. The source meeting, saved meeting and real sessions were not modified.

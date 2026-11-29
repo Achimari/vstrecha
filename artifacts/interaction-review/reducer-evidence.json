@@ -1,0 +1,32 @@
+{
+  "date": "2026-11-29",
+  "afterClickerFirstSlide": {
+    "block": "b1-illusion",
+    "phase": "ready",
+    "acceptsAnswers": false
+  },
+  "afterNextClickerPress": {
+    "block": "b1-illusion",
+    "step": 1,
+    "phase": "ready"
+  },
+  "submissionBeforeOpen": "Приём ответов закрыт",
+  "afterManualOpen": {
+    "phase": "open",
+    "submissionError": null
+  },
+  "onScreenOnlyQuestion": {
+    "phoneBlock": null,
+    "projectionHasHistory": false,
+    "projectionHasSlidePosition": false
+  },
+  "participantFields": [
+    "status",
+    "mode",
+    "meta",
+    "block",
+    "run",
+    "nick",
+    "rev"
+  ]
+}

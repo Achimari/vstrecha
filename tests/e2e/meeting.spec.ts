@@ -141,9 +141,9 @@ test('встреча от библиотеки до завершения', async
   expect((await p2.request.get(`/api/meetings/v-chem-pravda-brat`)).status()).toBe(401);
   expect((await p2.request.get(`/api/live/${code}/stream?role=screen&key=wrong`)).status()).toBe(403);
 
-  await act(leader, 'Закрыть приём ответов');
-  await act(leader, 'Показать результаты');
+  // Итоги на экране живые — отдельная кнопка «Показать результаты» не нужна.
   await expect(screen.locator('.rail .res-bar')).toHaveCount(3);
+  await act(leader, 'Закрыть приём ответов');
   await expect(p1.locator('.ph-results')).toBeVisible();
   await act(leader, 'Проверить ответ');
   await expect(screen.locator('.ml.measured')).toBeVisible();
@@ -195,7 +195,6 @@ test('встреча от библиотеки до завершения', async
   }
   await expect(p1.locator('.ph-detail')).toHaveCount(0);
   await act(leader, 'Закрыть приём ответов');
-  await act(leader, 'Показать результаты');
   await act(leader, 'Добавить подробности');
   await expect(p1.locator('.ph-extra')).toBeVisible();
   await act(leader, 'Следующий раунд');
@@ -207,7 +206,6 @@ test('встреча от библиотеки до завершения', async
     await expect(p.locator('.ph-done')).toBeVisible();
   }
   await act(leader, 'Закрыть приём ответов');
-  await act(leader, 'Показать результаты');
   await expect(screen.locator('.res-split.prev')).toHaveCount(8);
   await screen.waitForTimeout(1500);
   await shot(screen, '09-screen-sort-compare');

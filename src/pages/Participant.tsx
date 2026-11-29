@@ -2,9 +2,10 @@
 import { useEffect, useState } from 'react';
 import { api, useLive, storage } from '../lib/api.ts';
 import { navigate } from '../lib/router.tsx';
-import type { ParticipantView } from '../../shared/session.ts';
-import { ACTIVITY_LABELS, type Theme } from '../../shared/schema.ts';
-import { themeVars } from '../stage/Stage.tsx';
+import type { HistoryItem, ParticipantView, ScreenView } from '../../shared/session.ts';
+import { ACTIVITY_LABELS, ONE_ITEM_TYPES, type Activity, type Block, type Theme } from '../../shared/schema.ts';
+import { optionLabels } from '../../shared/activities.ts';
+import { Stage, themeVars } from '../stage/Stage.tsx';
 import { PhoneInput } from '../activities/PhoneInput.tsx';
 import { Results } from '../activities/Results.tsx';
 import { VISUALS } from '../visuals/index.ts';
@@ -100,11 +101,24 @@ function Live({ code, token, theme, onToken }: { code: string; token: string; th
   const v = data;
   const th = v?.meta.theme ?? theme;
   const roundKey = v?.block && v.run ? `${v.block.id}:${v.run.round}` : '';
+  const draftKey = `vs:d:${code}:${token.slice(0, 8)}:${roundKey}`;
+
+  // История: подгружается только когда сервер добавил или раскрыл запись (голоса и счётчики её не меняют).
+  const [hist, setHist] = useState<HistoryItem[]>([]);
+  const loadHistory = () => api<{ entries: HistoryItem[] }>(`/live/${code}/history?token=${encodeURIComponent(token)}`).then((r) => setHist(r.entries)).catch(() => {});
+  useEffect(() => { if (v) loadHistory(); }, [v?.history.rev, token]);
+  // Личная позиция просмотра: null — следим за эфиром. Ничего не отправляет на сервер и не двигает экран.
+  const [pos, setPos] = useState<number | null>(null);
+  const liveIdx = v?.history.live ? hist.findIndex((e) => e.key === v.history.live) : -1;
+  const back = () => { const from = pos ?? (liveIdx >= 0 ? liveIdx : hist.length); if (from > 0) { setPos(from - 1); if (pos === null) loadHistory(); } };
+  const fwd = () => { if (pos === null) return; const n = pos + 1; setPos(n === liveIdx || n >= hist.length ? null : n); };
+  const review = pos !== null && hist[pos] ? hist[pos] : null;
 
   const submit = async (answer: unknown) => {
     try {
       await api(`/live/${code}/answer`, { body: { token, blockId: v!.block!.id, round: v!.run!.round, answer } });
       setSent({ key: roundKey, rev: v!.rev });
+      storage.del(draftKey);
       return true;
     } catch (e) {
       alertBox((e as Error).message);
@@ -114,12 +128,16 @@ function Live({ code, token, theme, onToken }: { code: string; token: string; th
   const [alert, setAlert] = useState('');
   const alertBox = (t: string) => { setAlert(t); setTimeout(() => setAlert(''), 4000); };
 
+  const justSent = sent?.key === roundKey && sent.rev === v?.rev;
+  const taskOpen = !!v?.run?.accepting && v.run.mine.length === 0 && !justSent;
   let body: React.ReactNode;
   if (!v) body = <Center title="Подключение…" />;
-  else if (v.status === 'ended') body = <Center kicker={v.meta.title} title="Встреча завершена" text="Спасибо, что были с нами!" />;
+  else if (v.status === 'ended' && !review) body = <Center kicker={v.meta.title} title="Встреча завершена" text="Спасибо, что были с нами!" />;
+  else if (review) body = <ReviewCard e={review} v={v} code={code} />;
   else if (v.status === 'paused') body = <Center kicker={v.meta.title} title="Небольшая пауза" text="Скоро продолжим." />;
-  else if (!v.block) body = <Waiting v={v} />;
-  else body = <BlockView v={v} code={code} submit={submit} justSent={sent?.key === roundKey && sent.rev === v.rev} />;
+  else if (v.block) body = <BlockView v={v} code={code} submit={submit} justSent={justSent} draftKey={draftKey} />;
+  else if (liveIdx >= 0) body = <ReviewCard e={hist[liveIdx]} v={v} code={code} live />;
+  else body = <Waiting v={v} />;
 
   return (
     <div className="ph" style={themeVars(th, 'dark')}>
@@ -127,8 +145,21 @@ function Live({ code, token, theme, onToken }: { code: string; token: string; th
         <span className="ph-title">{v?.meta.title}</span>
         <span className={`ph-conn ${conn}`}>{conn === 'live' ? (v?.nick ?? 'В сети') : 'Нет связи…'}</span>
       </header>
-      <main className="ph-main" key={v?.block?.id ?? 'wait'}>{body}</main>
+      {review && (
+        <div className={`ph-review-bar ${taskOpen ? 'task' : ''}`} role="status">
+          <span>{taskOpen ? 'Открылось задание' : `Вы смотрите ранее показанное · ${pos! + 1} из ${hist.length}`}</span>
+          {taskOpen && <button className="ph-link" onClick={() => setPos(null)}>Ответить</button>}
+        </div>
+      )}
+      <main className="ph-main" key={review ? `r:${review.key}` : v?.block?.id ?? `live:${v?.history.live ?? ''}`}>{body}</main>
       {alert && <div className="ph-toast" role="alert">{alert}</div>}
+      {v && hist.length > 0 && (
+        <nav className="ph-histnav" aria-label="Показанные слайды">
+          <button className="ph-btn" onClick={back} disabled={(pos ?? (liveIdx >= 0 ? liveIdx : hist.length)) <= 0}>← Назад</button>
+          {review ? <button className="ph-btn primary" onClick={() => setPos(null)} title="К прямому эфиру">К текущему</button> : <span className="ph-live-chip"><i />Прямой эфир</span>}
+          <button className="ph-btn" onClick={fwd} disabled={!review}>Дальше →</button>
+        </nav>
+      )}
       {v && v.status !== 'ended' && (
         <footer className="ph-foot">
           {asking ? <Ask code={code} token={token} onDone={(ok) => { setAsking(false); if (ok) alertBox('Вопрос отправлен ведущему'); }} />
@@ -149,7 +180,17 @@ function Waiting({ v }: { v: ParticipantView }) {
   );
 }
 
-function BlockView({ v, code, submit, justSent }: { v: ParticipantView; code: string; submit: (a: unknown) => Promise<boolean>; justSent: boolean }) {
+function ActivityHead({ b, a, roundLabel }: { b: Block; a: Activity; roundLabel?: string }) {
+  return (
+    <div className="ph-q">
+      <span className="ph-kicker">{b.heading && b.heading !== a.prompt ? b.heading : ACTIVITY_LABELS[a.kind]}{roundLabel && ` · ${roundLabel}`}</span>
+      {a.kind === 'dilemma' && a.situation && <p className="ph-situation">{a.situation}</p>}
+      {a.kind === 'agree' ? <h1 className="ph-statement">{b.text ?? a.prompt}</h1> : <h1>{a.prompt}</h1>}
+    </div>
+  );
+}
+
+function BlockView({ v, code, submit, justSent, draftKey }: { v: ParticipantView; code: string; submit: (a: unknown) => Promise<boolean>; justSent: boolean; draftKey: string }) {
   const b = v.block!;
   const a = b.activity;
   const run = v.run;
@@ -161,10 +202,7 @@ function BlockView({ v, code, submit, justSent }: { v: ParticipantView; code: st
   if (!a || a.kind === 'discussion' || !run) {
     return (
       <div className="ph-content">
-        {b.heading && <span className="ph-kicker">{b.heading}</span>}
-        {b.ref && <span className="ph-ref">{b.ref}</span>}
-        {b.verses && <p className="ph-scripture">{b.verses.map((x) => <span key={x.n}><sup>{x.n}</sup>{x.text} </span>)}</p>}
-        {b.text && <p className="ph-text">{b.text}</p>}
+        <PublicContent b={b} />
         {a?.kind === 'discussion' && <p className="ph-text">{a.prompt}</p>}
         {visual}
         {(a?.kind === 'discussion' || !b.verses) && <p className="ph-muted">Обсуждаем вслух.</p>}
@@ -173,25 +211,15 @@ function BlockView({ v, code, submit, justSent }: { v: ParticipantView; code: st
   }
 
   const answered = run.mine.length > 0 && (a.kind !== 'board' || run.mine.length >= (a.perPerson ?? 1));
-  const head = (
-    <div className="ph-q">
-      <span className="ph-kicker">{b.heading && b.heading !== a.prompt ? b.heading : ACTIVITY_LABELS[a.kind]}{run.rounds.length > 1 && ` · ${run.rounds[run.round] ?? `Раунд ${run.round + 1}`}`}</span>
-      {a.kind === 'dilemma' && a.situation && <p className="ph-situation">{a.situation}</p>}
-      {a.kind === 'agree' ? <h1 className="ph-statement">{b.text ?? a.prompt}</h1> : <h1>{a.prompt}</h1>}
-    </div>
-  );
+  const head = <ActivityHead b={b} a={a} roundLabel={run.rounds.length > 1 ? run.rounds[run.round] ?? `Раунд ${run.round + 1}` : undefined} />;
+  const live = run.results && run.results.some((r) => r.total > 0) && <div className="ph-results"><Results results={run.results} rounds={run.rounds} compact /></div>;
 
-  if (run.phase === 'open' && !answered && !justSent) {
-    return <div className="ph-content">{head}{visual}<PhoneInput a={a} submit={submit} prev={run.prev} mine={run.mine} node={b.activity?.kind === 'branch' ? (b.activity.start) : undefined} /></div>;
-  }
-  if ((run.phase === 'results' || run.phase === 'extra') && run.results) {
+  if (run.accepting && !answered && !justSent) {
     return (
       <div className="ph-content">
-        {head}
-        {visual}
-        <div className="ph-results"><Results results={run.results} rounds={run.rounds} compact /></div>
-        {run.extraShown && a.extra && <p className="ph-extra">{a.extra}</p>}
-        <p className="ph-muted">Голоса — начало разговора, а не ответ.</p>
+        {head}{visual}
+        <PhoneInput key={draftKey} draftKey={draftKey} a={a} submit={submit} prev={run.prev} mine={run.mine} node={a.kind === 'branch' ? a.start : undefined} />
+        {live && <details className="ph-live-res"><summary>Как отвечают другие</summary>{live}</details>}
       </div>
     );
   }
@@ -201,13 +229,86 @@ function BlockView({ v, code, submit, justSent }: { v: ParticipantView; code: st
       {visual}
       {run.extraShown && a.extra && <p className="ph-extra">{a.extra}</p>}
       <div className="ph-done">
-        <span className="ph-check" aria-hidden>✓</span>
-        {run.phase === 'open' ? <p>Ответ принят. Дождитесь продолжения обсуждения.</p>
-          : run.phase === 'closed' ? <p>{answered ? 'Ответ принят. ' : ''}Приём ответов завершён.</p>
-          : <p>Дождитесь продолжения обсуждения.</p>}
+        {(answered || justSent) && <span className="ph-check" aria-hidden>✓</span>}
+        {run.phase === 'ready' || (run.phase === 'open' && !run.accepting) ? <p>Задание откроется, когда ведущий начнёт приём ответов.</p>
+          : run.phase === 'open' ? <p>Ответ принят. Дождитесь продолжения обсуждения.</p>
+          : <p>{answered ? 'Ответ принят. ' : ''}Приём ответов завершён.</p>}
       </div>
+      {live}
+      {live && <p className="ph-muted">Голоса — начало разговора, а не ответ.</p>}
     </div>
   );
+}
+
+/** Публичное содержимое блока (то, что было на экране): заголовок, Писание, вопрос, картинка, мысль. */
+function PublicContent({ b }: { b: Block }) {
+  const q = ONE_ITEM_TYPES.includes(b.type) ? b.items?.[0] : undefined;
+  return (
+    <>
+      {b.heading && <span className="ph-kicker">{b.heading}</span>}
+      {b.ref && <span className="ph-ref">{b.ref}</span>}
+      {q && <h1 className="ph-question">{q}</h1>}
+      {b.media?.kind === 'image' && <img className="ph-img" src={b.media.url} alt={b.media.alt ?? ''} />}
+      {b.verses && <div className="ph-scripture">{b.verses.map((x) => <p key={x.n}><sup>{x.n}</sup>{x.text}</p>)}</div>}
+      {!q && !!b.items?.length && <ul className="ph-items">{b.items.map((it, i) => <li key={i}>{it}</li>)}</ul>}
+      {b.text && <p className={b.type === 'big-idea' || b.type === 'conclusion' ? 'ph-idea' : 'ph-text'}>{b.text}</p>}
+      {b.compare && <div className="ph-compare">{[b.compare.left, b.compare.right].map((c) => <div key={c.title}><b>{c.title}</b>{c.text && <p>{c.text}</p>}{c.items && <ul>{c.items.map((x) => <li key={x}>{x}</li>)}</ul>}</div>)}</div>}
+    </>
+  );
+}
+
+/** Ранее показанный слайд или текущий слайд «только для экрана». Только чтение: отсюда нельзя ответить или изменить ответ. */
+function ReviewCard({ e, v, code, live }: { e: HistoryItem; v: ParticipantView; code: string; live?: boolean }) {
+  const b = e.block;
+  const a = b.activity;
+  const kicker = live ? <span className="ph-badge live">Сейчас на экране</span> : <span className="ph-badge">Было на экране</span>;
+  if (a?.kind === 'reflection') return <div className="ph-review">{kicker}<Reflection code={code} id={b.id} heading={b.heading} prompt={a.prompt || b.text || ''} /></div>;
+  const Phone = b.visual && VISUALS[b.visual.key]?.Phone;
+  const visual = Phone ? <Phone block={b} props={b.visual!.props} step={e.step} state={{}} run={null} meta={{ ...v.meta, subtitle: '', outline: [] }} />
+    : b.visual && VISUALS[b.visual.key] && Object.keys(b.visual.props).length ? <div className="ph-mini-stage"><Stage view={miniView(v, e)} /></div> : null;
+  if (a && a.kind !== 'discussion') {
+    return (
+      <div className="ph-content ph-review">
+        {kicker}
+        <ActivityHead b={b} a={a} roundLabel={e.round ? `раунд ${e.round + 1}` : undefined} />
+        {visual}
+        {a.extra && <p className="ph-extra">{a.extra}</p>}
+        {e.mine && e.mine.length > 0 ? <div className="ph-mine"><span>Ваш ответ</span>{e.mine.map((m, i) => <p key={i}>{answerText(a, m)}</p>)}</div>
+          : <p className="ph-muted">{e.phase === 'open' && live ? 'Приём ответов идёт.' : 'Вы не отвечали на это задание.'}</p>}
+        {e.results && e.results.some((r) => r.total > 0) && <div className="ph-results"><Results results={e.results} rounds={e.labels ?? []} compact /></div>}
+      </div>
+    );
+  }
+  return (
+    <div className="ph-content ph-review">
+      {kicker}
+      {b.visual ? (b.heading && <h1 className="ph-question">{b.heading}</h1>) : <PublicContent b={b} />}
+      {visual}
+      {a?.kind === 'discussion' && <p className="ph-text">{a.prompt}</p>}
+    </div>
+  );
+}
+
+/** Схема в миниатюре — тем же компонентом, что на проекторе, в раскрытом на момент показа виде. */
+function miniView(v: ParticipantView, e: HistoryItem): ScreenView {
+  return {
+    code: '', status: 'running', mode: 'dark', blackout: false, phones: false,
+    meta: { title: v.meta.title, subtitle: '', ref: v.meta.ref, theme: v.meta.theme, outline: [] },
+    stage: { kind: 'block', blockId: e.blockId, item: null, step: e.step, visual: {} },
+    block: e.block, run: null, section: null, online: 0, join: { code: '', url: '' }, question: null, rev: 0, itemInfo: null,
+  };
+}
+
+function answerText(a: Activity, m: any): string {
+  const labels = optionLabels(a);
+  if (Array.isArray(m.choice)) return m.choice.map((i: number) => labels[i]).join(', ');
+  if (typeof m.choice === 'number') return labels[m.choice] ?? '';
+  if (m.value != null) return String(m.value);
+  if (m.text) return m.text;
+  if (m.words) return m.words.join(', ');
+  if (m.order && a.kind === 'rank') return m.order.map((i: number, n: number) => `${n + 1}. ${a.items[i]}`).join('  ');
+  if (m.placement && a.kind === 'sort') return a.cards.map((c) => `${c.text} — ${a.categories[m.placement[c.id]]}`).join('; ');
+  return '';
 }
 
 /** Личное размышление: текст хранится только в этом браузере и никуда не отправляется. */

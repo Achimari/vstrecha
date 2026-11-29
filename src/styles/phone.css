@@ -13,7 +13,7 @@
 .ph-conn { display: inline-flex; align-items: center; gap: 6px; color: var(--t-muted); white-space: nowrap; }
 .ph-conn::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: #57c98a; }
 .ph-conn.lost::before, .ph-conn.connecting::before { background: var(--t-accent); }
-.ph-main { flex: 1; display: flex; flex-direction: column; padding: 22px 18px 16px; animation: ph-in 380ms var(--ease-out) both; }
+.ph-main { flex: 1; display: flex; flex-direction: column; padding: 22px 18px 16px; animation: ph-in 200ms var(--ease-out) both; }
 @keyframes ph-in { from { opacity: 0; transform: translateY(10px); } }
 .ph-foot { padding: 10px 18px 16px; border-top: 1px solid var(--t-line); }
 
@@ -127,9 +127,44 @@
 .screen-hint button:active:not(:disabled) { transform: scale(0.94); }
 .screen-hint button:focus-visible { outline: 2px solid #ff6a3d; outline-offset: 1px; }
 .screen-hint button:disabled { opacity: 0.35; cursor: default; }
+.screen-hint .screen-hint-text { width: auto; padding: 0 14px; gap: 8px; display: inline-flex; align-items: center; font: 500 14px var(--font-ui); }
+.screen-hint .screen-hint-text.primary { background: #ff6a3d; color: #141416; }
+.screen-hint .screen-hint-text.primary:hover { background: #ff7f57; }
+.screen-hint-next { padding: 0 4px 0 10px; font: 500 14px var(--font-ui); color: #ffb08f; white-space: nowrap; }
 .screen-hint-sep { width: 1px; height: 20px; margin: 0 4px; background: rgb(255 255 255 / 0.16); }
 .screen-hint-status { padding: 0 10px 0 12px; color: #f0b35a; white-space: nowrap; }
 .screen-page.idle .screen-hint { opacity: 0; transform: translateY(6px); pointer-events: none; }
 .screen-page.idle .screen-hint:focus-within { opacity: 1; transform: none; pointer-events: auto; }
 @media (prefers-reduced-motion: reduce) { .screen-hint, .screen-hint button { transition: none; } }
 .screen-control-error { position: absolute; bottom: 76px; right: 20px; max-width: min(440px, calc(100% - 32px)); padding: 8px 12px; background: var(--bg-1); border: 1px solid var(--line-2); border-radius: var(--r-2); color: var(--warn); z-index: 20; }
+
+/* Личная история: просмотр ранее показанного, не управляет экраном */
+.ph-histnav { position: sticky; bottom: 0; z-index: 5; display: grid; grid-template-columns: 1fr 1.3fr 1fr; gap: 8px; align-items: center;
+  padding: 10px 18px; background: color-mix(in srgb, var(--t-bg) 92%, transparent); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); border-top: 1px solid var(--t-line); }
+.ph-histnav .ph-btn { min-height: 46px; padding: 0 10px; font-size: 15px; }
+.ph-live-chip { display: inline-flex; align-items: center; justify-content: center; gap: 8px; font: 500 12px var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--t-muted); }
+.ph-live-chip i { width: 8px; height: 8px; border-radius: 50%; background: #57c98a; }
+.ph-review-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 18px; font-size: 14px;
+  background: var(--t-surface); border-bottom: 1px solid var(--t-line); color: var(--t-muted); }
+.ph-review-bar .ph-link { color: var(--t-fg); padding: 4px 0; white-space: nowrap; }
+.ph-review-bar.task { background: color-mix(in srgb, var(--t-accent) 18%, var(--t-surface)); color: var(--t-fg); animation: ph-in 240ms var(--ease-out) both; }
+.ph-review-bar.task .ph-link { font-weight: 600; color: var(--t-accent); }
+.ph-badge { align-self: flex-start; font: 500 11px var(--font-mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--t-muted); padding: 4px 8px; border: 1px solid var(--t-line); border-radius: 6px; }
+.ph-badge.live { color: var(--t-accent); border-color: color-mix(in srgb, var(--t-accent) 50%, transparent); }
+.ph-review { gap: 14px; }
+.ph-question { font: 500 24px/1.25 var(--font-ui) !important; }
+.ph-img { width: 100%; border-radius: 12px; aspect-ratio: 4 / 3; object-fit: cover; background: var(--t-surface); }
+.ph-scripture p { margin: 0 0 0.5em; }
+.ph-items { margin: 0; padding-left: 1.1em; font: 400 19px/1.4 var(--font-ui); display: flex; flex-direction: column; gap: 6px; }
+.ph-idea { font: 500 22px/1.3 var(--t-display); border-left: 4px solid var(--t-accent); padding-left: 14px; }
+.ph-compare { display: grid; gap: 10px; }
+.ph-compare > div { padding: 12px 14px; border-radius: 12px; background: var(--t-surface); }
+.ph-mini-stage { position: relative; width: 100%; aspect-ratio: 16 / 9; border-radius: 10px; overflow: hidden; background: var(--t-bg); border: 1px solid var(--t-line); }
+.ph-mini-stage .stage-fit { position: absolute; inset: 0; }
+.ph-mine { padding: 12px 14px; border-radius: 12px; background: var(--t-surface); font-size: 16px; }
+.ph-mine span { display: block; font: 500 11px var(--font-mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--t-muted); margin-bottom: 4px; }
+.ph-mine p { margin: 0; }
+.ph-live-res summary { cursor: pointer; color: var(--t-muted); font-size: 15px; padding: 6px 0; }
+/* Кнопка отправки остаётся над панелью истории, а не под ней. */
+.ph:has(.ph-histnav) .ph-send { bottom: 67px; }
+@media (prefers-reduced-motion: reduce) { .ph-main, .ph-review-bar.task, .ph-toast { animation: none; } }
