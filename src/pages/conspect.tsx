@@ -69,13 +69,13 @@ function Scripture({ b, onVerse, activeItem }: { b: Block; onVerse?: (i: number 
     <div className="blk-scripture">
       <div className="row" style={{ justifyContent: 'space-between' }}>
         <span className="blk-ref">{b.ref}</span>
-        {onVerse && <button className="btn btn-sm btn-ghost" onClick={() => onVerse(null)}>Весь отрывок</button>}
+        {onVerse && <button className="btn btn-sm btn-ghost" onClick={() => onVerse(null)}>Весь отрывок на экран</button>}
       </div>
       <p className="scripture-text">
-        {(b.verses ?? []).map((v, i) => (
-          <span key={i} className={`verse ${onVerse ? 'clickable' : ''} ${activeItem === i ? 'on' : ''}`} onClick={onVerse ? () => onVerse(i) : undefined}
-            title={onVerse ? 'Показать этот стих на экране' : undefined}><sup>{v.n}</sup>{v.text} </span>
-        ))}
+        {(b.verses ?? []).map((v, i) => onVerse
+          ? <button key={i} type="button" className={`verse clickable ${activeItem === i ? 'on' : ''}`} onClick={() => onVerse(i)}
+              aria-pressed={activeItem === i} title="Показать этот стих на экране"><sup>{v.n}</sup>{v.text} </button>
+          : <span key={i} className="verse"><sup>{v.n}</sup>{v.text} </span>)}
       </p>
     </div>
   );
@@ -212,10 +212,22 @@ export function MeetingStats({ m }: { m: Meeting }) {
   );
 }
 
-export function MeetingHeader({ m, compact }: { m: Meeting; compact?: boolean }) {
+/** Ссылка на основной отрывок и рядом — открыть его текст (только чтение, экран не меняется). */
+export function PassageRef({ m, onRead }: { m: Meeting; onRead?: () => void }) {
+  if (!m.ref && !onRead) return null;
+  return (
+    <span className="passage-ref">
+      {m.ref && <span className="blk-ref">{m.ref}</span>}
+      {onRead && <button type="button" className="btn btn-sm btn-ghost" onClick={onRead} aria-haspopup="dialog"><Icon name="doc" size={13} />Читать текст</button>}
+    </span>
+  );
+}
+
+export function MeetingHeader({ m, compact, onRead, level = 1 }: { m: Meeting; compact?: boolean; onRead?: () => void; level?: 1 | 2 }) {
+  const H = level === 1 ? 'h1' : 'h2';
   return (
     <section className={`meet-head ${compact ? 'compact' : ''}`}>
-      {!compact && <><span className="blk-ref">{m.ref}</span><h1>{m.title}</h1></>}
+      {!compact && <><PassageRef m={m} onRead={onRead} /><H className="meet-title">{m.title}</H></>}
       <MeetingStats m={m} />
       {m.summary && <Prose text={m.summary} />}
       {m.outline.length > 0 && (

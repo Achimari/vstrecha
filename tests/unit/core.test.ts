@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { Meeting, allBlocks, meetingStats } from '../../shared/schema.ts';
-import { newSession, applyCommand, submitAnswer, toScreen, toParticipant, runResults, findBlock } from '../../shared/session.ts';
+import { newSession, applyCommand, submitAnswer, toScreen, toParticipant, runResults, findBlock, passageOf } from '../../shared/session.ts';
 import { validateAnswer } from '../../shared/activities.ts';
 import { exportMarkdown, importText } from '../../shared/markdown.ts';
 
@@ -30,6 +30,9 @@ test('конспект ведущего никогда не попадает н�
     }
     for (const src of b.sources ?? []) assert.ok(!scr.includes(src.url ?? '\u0000'), 'источники только у ведущего');
   }
+  // Текст для читалки на телефоне (/live/:code/passage): только стихи главного отрывка.
+  const passage = JSON.stringify(passageOf(s.meeting));
+  for (const b of allBlocks(meeting)) if (b.body.length > 40) assert.ok(!passage.includes(b.body), `тело блока ${b.id} в читалке`);
 });
 
 test('основная мысль скрыта до раскрытия; будущие вопросы не отправляются', () => {
@@ -135,3 +138,15 @@ test('импорт обычного конспекта сохраняет каж
   }
   assert.ok(m.sections.length >= 8);
 });
+
+test('Писание: публичная проекция добавляет только пометку о происхождении, без конспекта и источников', () => {
+  const s = fresh();
+  const b = allBlocks(meeting).find((x) => x.type === 'scripture' && x.provenance && x.visibility === 'both')!;
+  applyCommand(s, { type: 'show', blockId: b.id }, 0);
+  for (const v of [toScreen(s, 0, join).block!, toParticipant(s, 'p1').block!]) {
+    assert.equal(v.provenance, b.provenance);
+    assert.equal(v.body, '');
+    assert.equal(v.sources, undefined);
+  }
+});
+

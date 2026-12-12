@@ -14,5 +14,9 @@ export default defineConfig({
     env: { NODE_ENV: 'production', PORT: '3199', DATA_DIR: '.e2e-data', LEADER_PASSWORD: 'e2e-pass' },
     reuseExistingServer: false,
   },
-  projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
+  projects: [
+    { name: 'chromium', use: { ...devices['Desktop Chrome'] } },
+    // Повторная проверка аудита v2 — и в WebKit (движок Safari): меню, читалка, медиа, редактор.
+    { name: 'webkit', use: { ...devices['Desktop Safari'] }, testMatch: /audit-v2\.spec\.ts/ },
+  ],
 });

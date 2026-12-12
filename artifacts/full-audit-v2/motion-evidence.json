@@ -1,0 +1,11 @@
+{
+  "preference": "reduce",
+  "dialog": {
+    "animation": "dialog-in",
+    "transition": "0s"
+  },
+  "menu": {
+    "animation": "pop-in",
+    "transition": "0s"
+  }
+}

@@ -1,0 +1,143 @@
+You are the senior engineer working on the current «Встреча» app in /Users/achimari/Desktop/vstrecha. Implement the remaining corrections from the fresh full audit below. Do the work and verify the resulting behavior; do not stop at another audit or a plan.
+
+This brief supersedes the earlier mobile-ux-audit/claude-fix-prompt.txt. The earlier fixes have already been implemented in the current uncommitted workspace. Preserve that work. Read CLAUDE.md and .claude-data/docs/{ARCHITECTURE,DESIGN_SYSTEM,ACTIVITIES,MEETING_CREATION}.md. Read artifacts/full-audit-v2/audit.html and its evidence files. Reproduce against the current tree rather than assuming old line numbers still match.
+
+Keep the Russian product UI, existing theme/fonts, local-first operation, optional phone participation, session snapshots, moderation, reveal rules, clicker controls, participant-only history and local reflections. Keep the current dedicated phone photos/diagrams and persistent Bible reader: do not replace them with miniature projector canvases. Use the existing React/TypeScript/Vite, CSS tokens, Zod schema, shared reducer and role projections. Do not add a framework, external Bible service, leaderboard, new authentication flow or broad visual redesign. Do not overwrite another person's uncommitted changes, saved data or sessions. Run mutation/recovery tests against an isolated DATA_DIR.
+
+BASELINE AND VERIFIED IMPROVEMENTS
+
+The current build succeeds; 37 unit tests and 15 E2E tests pass. npm audit reports zero known dependency advisories. Those checks do not cover the new failures below. The fresh audit also ran matching Playwright WebKit 27.2, not just Chromium 159 emulation: mobile library, outline, editor, preview, Scripture reader/Back, section photo and sorting rendered successfully. This is desktop WebKit with mobile viewport/touch emulation, not a physical iPhone, virtual keyboard or VoiceOver test.
+
+Already improved and to be retained: section photos render as actual phone images; counters have valid totals; final diagram labels are readable; a persistent «Библейский текст» reader exposes the existing passage safely via an authenticated session-snapshot route; reader use is isolated from the projector; native choices and field labels work; the original workspace overflow is fixed at tested widths; basic save/retry and connection banners work; participant nicknames/tokens are removed from the leader UI payload. Keep these improvements and target only the remaining defects.
+
+HIGH PRIORITY — IMPLEMENT THESE FIRST
+
+AUD-01: Uploaded SVG executes script on the application's origin.
+Files: server/index.ts:245, :391, :399; src/pages/Editor.tsx:413; upload/static tests.
+Observed locally: an authenticated upload of a harmless marker SVG returned 201; directly opening its /uploads/ URL ran its onload script. It was served as image/svg+xml with no Content-Security-Policy sandbox. This is a user-assisted stored-script risk: an untrusted file opened by a logged-in leader runs on the app origin. Authentication of the uploader does not make the file safe.
+Fix the existing upload/serving boundary. Choose the simplest reviewed policy: reject active SVG uploads with a clear message, sanitize/rasterize them with a justified existing approach, or isolate untrusted uploads so scripts cannot execute with the app's origin/authority. Consider existing uploaded SVGs as well as future uploads; rejecting new SVGs alone does not secure already-hosted active files. Do not rely on filename extension or the browser's image embedding behavior. Do not use a permissive CSP that allows scripts in an otherwise same-origin upload. Keep ordinary image/media rendering functional.
+Acceptance: the harmless local marker cannot execute when an uploaded SVG is opened directly or embedded; existing uploads are covered; permitted images still load. Do not put an exploit, exfiltration or real credentials in tests. Reference: https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html and https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/sandbox .
+
+AUD-02: Unrevealed content still leaks through public role projections.
+Files: shared/session.ts:412, :463, :548; shared/activities.ts; visual registry/projection contracts; tests/unit/core.test.ts and privacy tests.
+Reproduced from the reducer: the initial cover ScreenView.meta.outline contains all five outline.idea strings before the corresponding ideas are revealed. A diagram configured with visibility='both' sends its second variant/caption in ParticipantView.block.visual.props at step 0. Passing all raw props or an entire meeting outline defeats the documented reveal boundary even when CSS does not display the text.
+Make public projections explicit and minimal for all roles. The projector's passage map needs references/counts, not unrevealed ideas. For visuals, supply only the content already disclosed at the current stage; do not solve the blank-diagram bug below by exposing every future prop. Preserve server-owned activity validation, registered components and authorized leader access to the full meeting. Keep the main Bible passage as the intentional separately readable exception. Treat future big ideas, captions, directions, variants, activity consequences and notes as hidden until their intended reveal.
+Acceptance: assert serialized public payloads at cover and every visual step, including screen-only and both-visible configurations. Check history too. Tests must inspect the whole payload, not just block.text, and demonstrate that future fixture strings are absent until revealed.
+
+AUD-03: Browser Back bypasses the editor's save guard and loses edits after a failed save.
+Files: src/lib/router.tsx:11–20; src/pages/Editor.tsx:76–90.
+Reproduction: open a disposable meeting from the library, force its PUT to fail, edit notes, wait for the persistent save error, then use browser Back. The editor unmounts without a recovery dialog, the last saved server version remains unchanged, and the edit is lost. setNavGuard only wraps navigate(); popstate currently notifies listeners directly. beforeunload does not cover this SPA transition. The unmount keepalive request is not a reliable data-loss guard.
+Coordinate browser Back/Forward and programmatic navigation with save/discard/cancel behavior. Keep the URL/history position coherent if navigation is cancelled. Preserve dirty/error content while a transition is being resolved; do not depend on a request sent after unmount. Treat close/reload appropriately without claiming keepalive guarantees a successful save.
+Acceptance: successful save before Back, failed save + stay, explicit discard, conflict + recovery, and repeated Back/Forward all preserve the user's chosen outcome. An unacknowledged edit must not disappear merely because the guard was bypassed.
+
+AUD-04: Starting while the first save is pending captures an older meeting version.
+Files: src/pages/Editor.tsx:47–64, :104; session creation integration.
+Reproduced on a new disposable meeting: edit to version A, click «Начать», hold that PUT in flight, then keep typing version B. Release the PUT. The created session contains A while the saved meeting later contains B. flush() acknowledges one version and returns true without ensuring the current version is drained before the start handoff. Disabling only the Start button does not prevent more typing.
+Make save serialization and transition intent explicit. Either prevent edits during the final save/start handoff or drain/recheck the latest revision until the server has acknowledged the exact version being started. Handle multiple concurrent flush/navigation callers consistently and preserve baseUpdatedAt conflict detection. Do not silently overwrite another tab or modify an already running session's snapshot. Distinguish resuming an existing session from starting a fresh snapshot.
+Acceptance: delay PUT and type again while starting/previewing/navigating; the requested handoff uses the last acknowledged intended content or clearly waits for it. No stale start, false saved status, duplicate concurrent PUT or discarded in-flight edit. Use a meeting with no existing live session in the fresh-start test.
+
+AUD-05: Accepted visual parameters can crash the entire phone/workspace.
+Files: shared/schema.ts:164, src/visuals/Orbit.tsx:6, src/pages/Editor.tsx:326, src/stage/Stage.tsx:355; application error boundaries.
+Reproduced: a Meeting with registered visual key='orbit', props.items={invalid:true} and otherwise normal visual fields is accepted by the meeting API. Showing that both-visible block throws “(e.items ?? []) is not iterable” and empties the React root. A registered key is not enough validation of arbitrary props.
+Validate component-specific configuration through a shared non-React schema/contract or another small explicit boundary used by import, editor and server validation. Validate meaningful reveal step counts too. Present invalid JSON/configuration as an actionable authoring error; prevent publishing it to live users. Add bounded error containment around a visual so one bad block cannot erase all navigation/recovery controls. Do not hide errors silently or replace the entire app with a generic success fallback.
+Acceptance: reject malformed registered props with useful field-level errors; valid existing configurations still work. A damaged persisted/legacy visual shows a controlled fallback rather than a blank app. Test arrays vs objects, missing optional values, non-finite/invalid steps, and unknown visual keys without executing imported code.
+
+AUD-06: The phone's visual pipeline loses intermediate/current reveal steps.
+Files: shared/session.ts:317–340, src/pages/Participant.tsx:325–340, :405; src/visuals/{Orbit,Direction,Converge}.tsx; PhoneCtx.
+In the seed meeting, Orbit steps 0/1 and Direction steps 0/1 render only «Сейчас на экране». Converge renders the same blank view through steps 0–5, then all content at step 6. capture() strips every visual prop until the final step; PhoneVisual creates a React element, so out ?? fallback does not detect a Phone component that later returns null. A separate both-visible Orbit fixture remains on variant 1 even when the server reaches step 2 because BlockView always passes step=0.
+Implement the current public step/state and per-visual revealed content consistently across current/live/history paths. Coordinate with AUD-02: expose only the pieces needed at each step. If a visualization cannot yet be rendered, show a real contextual placeholder/title, not an empty screen. Retain the rule that intentional history browsing is local/read-only and does not control the projector. Historical entries must preserve only content already revealed, while the actual current slide must represent its current state. Account for supported custom visual state such as Orbit's chosen center, rather than always substituting its default.
+Acceptance: test every intermediate step of all registered visuals with screen and both visibility. Check the projector, phone current view, read-only history, and serialized data. The seed Orbit/Direction/Converge flows cannot remain blank until completion, and a both-visible step 2 cannot render step 0.
+
+AUD-07: Keyboard events inside a leader menu reach projector shortcuts.
+Files: src/ui/kit.tsx:54–66; src/pages/Leader.tsx:118–165.
+Reproduced: open the leader's «Меню встречи» while the main Scripture is at page/step 0, then press ArrowRight. The projector changes to step 1 even though focus is inside the menu. The Reader correctly suppresses shortcuts; the menu does not.
+Make keyboard ownership explicit. Menu navigation/type keys must not bubble into global presentation commands, and global handlers must respect handled events and active menu/dialog contexts. Keep deliberate clicker shortcuts functional when focus belongs to the presentation, and retain the existing Enter behavior for a selected table-of-contents item.
+Acceptance: arrows, Home/End, Escape, Tab, Space and Enter inside action menus manipulate only the menu/selected action. Opening and navigating a menu does not change projector stage, activity phase, cursor or server revision unless the activated item explicitly requests that action. Test the Reader and contents drawer as regression cases.
+
+AUD-08: Destructive editing/reset actions offer no confirmation or undo.
+Files: src/pages/Editor.tsx:277; src/pages/Leader.tsx:552, :580; shared/session.ts reset/restart handlers.
+On an audit-owned copy, «Удалить блок» immediately changed both UI and saved block count from 55 to 54, with no confirmation and no undo. Reset-round/restart controls also immediately discard collected answers.
+Provide appropriately scoped undo or explicit confirmation for irreversible block deletion and destructive response-reset/restart actions. A simple reversible undo is preferable where feasible. Preserve the existing clear confirmation flows for full meeting/session deletion. Do not add confirmations to ordinary slide movement, answering, opening the reader or reversible selection.
+Acceptance: accidental deletion/reset can be cancelled or restored with its full content/results, and cancellation leaves persisted state unchanged. Include keyboard activation and autosave timing. No extra agent approval flow is required: implement this in the product UI.
+
+SECOND PRIORITY — COMPLETE THE REMAINING FUNCTIONAL/UX CORRECTIONS
+
+AUD-09: Menus can be clipped by their scroll container.
+Files: src/ui/kit.tsx:42–51; src/styles/app.css:147; editor layout.
+Observed in the original eight-section meeting at 1366×620: a block menu begins near y=439 and extends to y=810 while .ed-main clips at y=620. Several section destinations and Delete are outside the visible container. Horizontal-only adjustment is insufficient.
+Position menus within available visible space, flip when appropriate, constrain height and allow internal scrolling, or use a correctly managed portal/popover. Maintain focus return, keyboard navigation, long labels and coarse-pointer target sizes. Acceptance: all items remain reachable at the top/bottom of nested scroll areas, with 320 px phones, short desktop windows and zoom; fixing document overflow alone is insufficient.
+
+AUD-10: Scale activities overflow and allow unusable ranges.
+Files: src/styles/phone.css:103; src/activities/PhoneInput.tsx Scale; shared/schema.ts:93; editor Scale form.
+A normal 0–10 scale expands a 320 px phone document to 362 px, cutting off the last value. A reversed range min=10,max=1 is accepted by the server, renders zero options and leaves Send disabled.
+Use a readable responsive control (e.g. intentional wrapping/grid/native input with clear value), retaining accessible labels and usable targets. Validate ordered, bounded, safe integer ranges and meaningful limits; reject rather than allocating unbounded arrays. Allow valid zero/negative endpoints in the editor without || defaults silently replacing zero. Acceptance: 0–10, small negative ranges, min=max policy, reversed bounds and unreasonable spans; no hidden choices, document overflow or impossible tasks.
+
+AUD-11: Reader reference overlaps A−/A+ on 320 px screens.
+Files: src/ui/Reader.tsx:69–84; src/styles/phone.css:259–268.
+The rendered first word «Филиппийцам» intersects both text-size buttons in DOM geometry at 320×568. Close is inside the viewport, so the existing close-button-only assertion misses the defect.
+Reflow header title/provenance and tools into deliberate rows or a compact arrangement. Preserve readable text, truthful provenance, safe areas, font-size controls and close access. Acceptance: title, provenance, tools and task notice do not overlap at 320–430 px, with large text and short viewports. Test actual text boxes as well as button bounds.
+
+AUD-12: Missing first/last Bible verses are not disclosed.
+Files: src/ui/Reader.tsx:14–23; passage/reference validation.
+A fixture with ref «Филиппийцам 3:1–21» and only verses 2–20 displays 19 verses with no missing-verse notice. verseGaps() checks only gaps between supplied numbers and never compares the endpoints to the declared range.
+Detect leading/internal/trailing gaps for supported unambiguous references, retain supplied verse text and order deliberately, and explain unsupported/ambiguous numbering honestly. Validate duplicate/non-numeric numbering as appropriate. Do not invent verses or label edited meeting text as an unmodified verified translation. Acceptance: 1–21, 2–20, internal gap, empty passage, non-numeric/compound numbering and ambiguous/multi-chapter references have accurate bounded behavior.
+
+AUD-13: Deleted/unavailable sessions keep reconnecting over stale content.
+Files: src/lib/api.ts:40–66; src/pages/Participant.tsx:246–270; leader connection handling.
+After deleting an already joined session and waiting more than six seconds, the phone still says «Переподключаемся» and «Вы подключены» over the last waiting state. Terminal error handling applies only when !v; old data prevents the unavailable/rejoin state. Similar authorization expiry must not strand the leader indefinitely.
+Separate temporary connection loss from terminal missing/revoked/unauthorized sessions after data has loaded. Keep already loaded Scripture available if desired, but clearly describe current availability and provide a working retry/login/join/back action. Stop pointless terminal retry loops. Preserve drafts and avoid duplicate token registration. Acceptance: initial refusal, temporary offline/recovery, session deletion after connection, invalid token and leader login expiry, all without losing local writing or falsely claiming a live connection.
+
+AUD-14: Reflection says saved when storage writes fail.
+Files: src/lib/api.ts:73; src/pages/Participant.tsx:451–472; draft persistence helpers.
+With an isolated test context throwing QuotaExceededError from Storage.setItem, typing a reflection still produces «Сохранено на этом телефоне». The helper swallows failure, then a timer declares success.
+Return/track actual persistence success and distinguish saved, saving, memory-only/error states. Keep typed text in memory and provide a simple way to copy/recover it. Never start uploading local reflections to solve storage failure. Apply the same honest guarantee to answer drafts where relevant. Acceptance: normal save/reload works, denied/quota storage does not claim durability, and opening/closing the reader preserves text in either case.
+
+AUD-15: New media metadata is not authorable; local captions are rejected.
+Files: src/pages/Editor.tsx:402–422; shared/schema.ts media; server/index.ts:245; MIME table; PhoneMedia.tsx.
+The schema supports role/width/height/focus/track/transcript, but MediaForm exposes only URL, alt and caption. The supported local upload route returns 400 for .vtt, so captions cannot be uploaded through this self-hosted flow. A developer can inject those fields through JSON, but ordinary meeting preparation cannot use them.
+Expose the relevant media controls with plain Russian labels and sensible defaults, preserving imported values. Detect image dimensions where practical; allow photo/graphic behavior and useful focal position. Provide a bounded, validated local WebVTT upload/input path and correct text/vtt serving, coordinated with the secure upload policy. Offer transcript authoring for audio/video. Avoid loading external services or raw HTML. Acceptance: create/edit/import/export an accessible media block through UI; captions/transcript survive saves and appear in a real browser with an explicit fixture. Check normal and failed media. Do not claim a native audio track automatically exposes captions in every browser.
+
+AUD-16: Scripture provenance is dropped from ordinary public blocks.
+Files: shared/session.ts:412–426; src/pages/Participant.tsx:397.
+The seed block has provenance; passageOf() returns it for the new reader, but publicBlock() omits the field, so the live Scripture/history path's b.provenance rendering never receives it.
+Include the safe public attribution where appropriate without including body/source or unrelated metadata. Acceptance: live Scripture, historical Scripture and reader show the intended truthful attribution, with projection tests proving only approved fields are added.
+
+AUD-17: Reader notice promises that a task will wait when it may close.
+File: src/pages/Participant.tsx:298.
+The notice says «Можно дочитать — оно подождёт», but the existing server policy closes a task when the leader advances. Reading does not reserve late submission.
+Use accurate wording about a currently open task and update the notice when it closes/changes. Keep the explicit «К заданию» action and preserve reading position. Do not change the no-late-submit policy to justify the copy. Acceptance: open, closed and superseded task states while reading are truthful and never auto-submit or steal focus.
+
+AUD-18: Async route loading loses main-content focus.
+Files: src/main.tsx:useRouteFocus; src/pages/Editor.tsx loading/loaded branches; shared PageState.
+With a 300 ms meeting GET delay, keyboard navigation to the editor initially focuses the loading #main, but replacing the loading tree leaves focus on BODY once the real editor arrives.
+Keep a stable main landmark or complete the route-focus handoff after the intended route content is ready. Scope it to an intentional navigation; do not steal focus on saves, SSE events or retries while the user is writing. Acceptance: delayed keyboard navigation, retry and browser history leave focus in a useful visible place, with no jumps on routine realtime updates.
+
+AUD-19: Reduced-motion overrides are defeated by later workspace rules.
+Files: src/styles/app.css:134–169 and later toast/spinner rules.
+Under prefers-reduced-motion:reduce, workspace menus/dialogs must not retain their normal pop/scale transitions. The early override appears before equally specific base .menu/dialog rules, so the later declarations win. Put scoped overrides after the relevant base rules or use a consistent cascade layer. Preserve loading feedback without unnecessary movement. Acceptance: inspect computed animation/transition behavior for menus, dialogs, toasts, loading indicators and phone/stage visuals under reduce; do not test only .ph-conn, which has no animation to begin with.
+
+VERIFICATION, EVIDENCE AND DELIVERY
+
+Implement in coherent slices: upload/public-data boundaries; editor data integrity; visual contracts and recovery; keyboard/menu/destructive-action safety; remaining reader/forms/media/focus fixes. Use existing conventions and small shared helpers. No blanket refactor, changed teaching text, weakened permissions, suppression comments, skipped/deleted tests or silently changed reveal rules.
+
+Add meaningful regression tests for every AUD finding. Reuse artifacts/full-audit-v2/{browser-audit,extended-audit,menu-and-data-audit}.mjs as reproduction references, not as the only test suite. The evidence files distinguish measured behavior from source observations. Test actual user actions and payload boundaries, not only component snapshots or a success banner. Existing tests must remain strong and still pass.
+
+Required matrix:
+- Current/live/history phone rendering plus leader and read-only projector; every visual step and both/screen visibility.
+- Widths 320/360/390/430/768/1024/1366/1440, short portrait/landscape, DPR 2–3, long labels, and nested scroll/menu bounds.
+- Actual browser zoom where automation supports it; a smaller CSS viewport is only a reflow approximation. Physical virtual keyboard and assistive-technology testing if available; state limits otherwise.
+- Chromium and matching WebKit. Matching WebKit 2388 is now installed in the browser cache and was successfully used by this audit.
+- Keyboard, focus return, menu isolation, native radio/checkbox behavior, modal Back, reduced motion and relevant contrast.
+- Network delay/failure, 401/403/404/410, storage denial/quota, failed media, failed/concurrent saves and conflicts, browser Back/Forward, session removal.
+- Public payload serialization at every reveal stage, role auth, snapshot immutability, moderation, duplicate-answer protection, and local-only reflections.
+
+Run npm run check, npm test, npm run build, npm run test:e2e and npm audit. Include security tests for active uploads and future-content leakage. Save targeted after screenshots and verification results under artifacts/full-audit-v2-fix/. Report which AUD items are resolved and how each was verified.
+
+Remaining constraints to disclose rather than pretend to fix:
+- The only current cover is 458×200. CSS cannot create missing high-DPI detail. Use a real higher-resolution source if available; otherwise retain and disclose the asset limit.
+- The server currently ignores Range requests. In this audit bytes=0-31 returned 200 and the full 215,520-byte image. This is an observed transport limitation, not proof of a media playback failure. Verify real audio/video playback and seeking in both browsers before deciding whether byte-range/HEAD support is a required media fix. Do not claim it was tested from image requests alone.
+- The audit's local performance readings are development-machine observations, not production Web Vitals or a load test.
+
+Useful first-party references: W3C reflow https://www.w3.org/WAI/WCAG22/Understanding/reflow.html ; focus not obscured https://www.w3.org/WAI/WCAG22/Understanding/focus-not-obscured-minimum.html ; target sizes https://www.w3.org/WAI/WCAG22/Understanding/target-size-minimum.html ; MDN range requests https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Range_requests ; Vercel UI review https://raw.githubusercontent.com/vercel-labs/web-interface-guidelines/main/command.md . The audit also links YouVersion, BibleProject, Mentimeter, Slido and ProPresenter as interaction analogues. Borrow relevant reading/live-control principles, not their entire interfaces or competitive features.
+
+Do not deploy, push, publish or merge unless separately requested. Deliver the corrected, reviewable local result with concise verification and remaining limitations.

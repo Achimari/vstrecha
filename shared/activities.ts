@@ -1,6 +1,7 @@
 // Движок активностей: проверка ответов, подсчёт результатов, публичная проекция определения.
 // Используется сервером (авторитетно) и клиентом (предпросмотр). Логика — только здесь.
-import { AGREE_OPTIONS, type Activity } from './schema.ts';
+import { AGREE_OPTIONS, type Activity, type Meeting } from './schema.ts';
+import { meetingVisualIssues } from './visuals.ts';
 
 export type ModStatus = 'pending' | 'approved' | 'hidden';
 export interface Resp { id: string; pid: string; at: number; answer: any; status?: ModStatus }
@@ -9,6 +10,29 @@ export interface Resp { id: string; pid: string; at: number; answer: any; status
 export const MODERATED = new Set<Activity['kind']>(['text', 'wordcloud', 'board']);
 /** Виды без отправки на сервер. */
 export const NO_SUBMIT = new Set<Activity['kind']>(['reflection', 'discussion']);
+/** Шкала: целые границы от −100 до 100, минимум меньше максимума, не больше 21 значения — всё помещается на телефоне. */
+export const SCALE = { lo: -100, hi: 100, values: 21 };
+export function scaleIssue(a: { min: number; max: number }): string | null {
+  if (!Number.isSafeInteger(a.min) || !Number.isSafeInteger(a.max)) return 'границы шкалы — целые числа';
+  if (a.min < SCALE.lo || a.max > SCALE.hi) return `границы шкалы — от ${SCALE.lo} до ${SCALE.hi}`;
+  if (a.max <= a.min) return 'максимум должен быть больше минимума';
+  if (a.max - a.min + 1 > SCALE.values) return `не больше ${SCALE.values} значений на шкале`;
+  return null;
+}
+const scaleOk = (a: { min: number; max: number }) => !scaleIssue(a);
+
+/**
+ * Проверка перед сохранением и запуском: то, что схема данных принимает, но что сломает показ.
+ * Параметры визуальных компонентов (по контракту ключа) и диапазоны шкал. Старые файлы при этом читаются как есть.
+ */
+export function meetingIssues(m: Pick<Meeting, 'sections'>): string[] {
+  const out = meetingVisualIssues(m);
+  for (const s of m.sections) for (const b of s.blocks) {
+    if (b.activity?.kind === 'scale') { const e = scaleIssue(b.activity); if (e) out.push(`блок ${b.id} («${s.title}»): activity: ${e}`); }
+  }
+  return out;
+}
+
 /** Сколько ответов участник может дать в одном раунде. */
 export const perRound = (a: Activity) => (a.kind === 'board' ? a.perPerson : 1);
 
@@ -51,7 +75,7 @@ export function validateAnswer(a: Activity, ans: any, node?: string): Valid {
       return isInt(ans.choice, 0, n - 1) ? { ok: true, value: { choice: ans.choice } } : bad('Выберите вариант');
     }
     case 'scale':
-      return isInt(ans.value, a.min, a.max) ? { ok: true, value: { value: ans.value } } : bad('Выберите значение на шкале');
+      return scaleOk(a) && isInt(ans.value, a.min, a.max) ? { ok: true, value: { value: ans.value } } : bad('Выберите значение на шкале');
     case 'text': {
       const text = clean(ans.text, a.maxLength);
       return text ? { ok: true, value: { text } } : bad('Напишите ответ');
@@ -118,7 +142,8 @@ export function aggregate(a: Activity, responses: Resp[], node?: string, publicO
       return { type: 'counts', labels, counts, total };
     }
     case 'scale': {
-      const counts = Array.from({ length: a.max - a.min + 1 }, () => 0);
+      // Повреждённая шкала из старого файла не должна ронять подсчёт (отрицательная или огромная длина).
+      const counts = Array.from({ length: scaleOk(a) ? a.max - a.min + 1 : 0 }, () => 0);
       let sum = 0;
       for (const r of responses) { counts[r.answer.value - a.min]++; sum += r.answer.value; }
       return { type: 'scale', min: a.min, max: a.max, minLabel: a.minLabel, maxLabel: a.maxLabel, counts, mean: responses.length ? sum / responses.length : null, total };

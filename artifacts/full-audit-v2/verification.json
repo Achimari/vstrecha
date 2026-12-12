@@ -1,0 +1,26 @@
+{
+  "date": "2026-12-05",
+  "build": "passed (includes TypeScript)",
+  "unit": {
+    "passed": 37,
+    "failed": 0
+  },
+  "e2e": {
+    "passed": 15,
+    "failed": 0,
+    "seconds": 44.3
+  },
+  "dependencyAudit": {
+    "knownVulnerabilities": 0
+  },
+  "browsers": [
+    "Chromium 159.0.8154.6",
+    "WebKit 27.2"
+  ],
+  "applicationFingerprintUnchanged": true,
+  "limitations": [
+    "No physical phone/keyboard/VoiceOver run",
+    "No production load test",
+    "Small CSS viewport approximates reflow, not native browser zoom"
+  ]
+}

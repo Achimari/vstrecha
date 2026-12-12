@@ -152,11 +152,23 @@ export const Block = z.object({
   verses: z.array(z.object({ n: z.string(), text: z.string() })).optional(),
   items: z.array(z.string()).optional(),
   compare: z.object({ left: Side, right: Side }).optional(),
-  media: z.object({ kind: z.enum(['image', 'video', 'audio']), url: z.string(), alt: z.string().optional(), caption: z.string().optional() }).optional(),
+  media: z.object({
+    kind: z.enum(['image', 'video', 'audio']), url: z.string(), alt: z.string().optional(), caption: z.string().optional(),
+    /** Размер исходного файла в пикселях: место под картинку резервируется заранее. */
+    width: z.number().int().positive().optional(), height: z.number().int().positive().optional(),
+    /** photo — фотография (допустим аккуратный кадр); graphic — схема или картинка с информацией (показывается целиком). */
+    role: z.enum(['photo', 'graphic']).optional(),
+    /** Точка фокуса фотографии при кадрировании, CSS object-position, например «50% 40%». */
+    focus: z.string().regex(/^\d{1,3}% \d{1,3}%$/).optional(),
+    /** Субтитры WebVTT (адрес файла) и текстовая расшифровка для видео и аудио. */
+    track: z.string().optional(), transcript: z.string().optional(),
+  }).optional(),
   /** Зарегистрированный визуальный компонент (src/visuals). Произвольный код не исполняется. */
   visual: z.object({ key: z.string(), props: z.record(z.string(), z.unknown()).default({}) }).optional(),
   activity: Activity.optional(),
   sources: z.array(Source).optional(),
+  /** Происхождение текста Писания (перевод, редакция) — публичная пометка, показывается рядом с текстом. */
+  provenance: z.string().optional(),
   collapsed: z.boolean().optional(),
 });
 export type Block = z.infer<typeof Block>;
@@ -206,6 +218,8 @@ export const Meeting = z.object({
   series: z.string().default(''),
   topics: z.array(z.string()).default([]),
   books: z.array(z.string()).default([]),
+  /** id блока «Библейский отрывок» с основным текстом встречи (читалка участника). Без поля — блок с той же ссылкой, что ref. */
+  mainPassage: z.string().optional(),
   /** Обложка для библиотеки (необязательно). Без неё карточка рисует обложку из темы. */
   cover: z.object({ url: z.string(), alt: z.string().default('') }).optional(),
   theme: Theme.default(DEFAULT_THEME),

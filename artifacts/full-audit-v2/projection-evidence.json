@@ -1,0 +1,16 @@
+{
+  "screenOutlineLeak": {
+    "stage": "cover",
+    "hasUnrevealedIdea": true,
+    "outlineCount": 5
+  },
+  "visualPropsLeak": {
+    "step": 0,
+    "secondVariantInParticipantPayload": true
+  },
+  "provenance": {
+    "sourcePresent": true,
+    "publicBlockPresent": false,
+    "readerPresent": true
+  }
+}

@@ -1,0 +1,550 @@
+{
+  "date": "2026-12-05",
+  "findings": [
+    {
+      "id": "AUD-01",
+      "p": 1,
+      "title": "Uploaded SVG executes script on the app origin",
+      "scope": "Security / uploads",
+      "evidence": "Local harmless marker test",
+      "detail": "The existing authenticated upload endpoint accepted an SVG with an onload marker. Opening its /uploads/ URL executed the marker. It was served as image/svg+xml with no CSP sandbox. Upload authorization does not make an untrusted file safe.",
+      "impact": "A leader who opens an untrusted hosted SVG can run its script with the application origin. This is a user-assisted stored-script risk; it is not evidence that unauthenticated attackers can upload files.",
+      "fix": "Secure the existing upload and static-serving boundary: reject active SVGs, sanitize/rasterize them with a justified approach, or isolate them from application authority. Cover existing uploaded SVGs as well as future uploads.",
+      "accept": "Harmless marker cannot execute directly or embedded; allowed images still work; no credentials or exfiltration in regression fixtures.",
+      "refs": [
+        "server/index.ts:245",
+        "server/index.ts:391",
+        "server/index.ts:399"
+      ],
+      "shots": []
+    },
+    {
+      "id": "AUD-02",
+      "p": 1,
+      "title": "Public payloads expose future teaching content",
+      "scope": "Privacy / reveal rules",
+      "evidence": "Serialized reducer projections",
+      "detail": "At the initial cover, ScreenView.meta.outline contains all five outline.idea strings. An Orbit fixture visible to both surfaces includes the second variant/caption in the participant payload at step 0. Visual hiding is not a data boundary.",
+      "impact": "A recipient of a public screen/participant projection can inspect content before its intended reveal, contrary to CLAUDE.md.",
+      "fix": "Use minimal role-specific metadata and per-visual revealed-content projections. Keep the main Bible passage as the intentional separate exception; do not send full raw props to fix blank phone diagrams.",
+      "accept": "Whole serialized payloads at cover/every visual step contain no future fixture strings. Check both visibility modes and history.",
+      "refs": [
+        "shared/session.ts:412",
+        "shared/session.ts:463",
+        "shared/session.ts:548"
+      ],
+      "shots": []
+    },
+    {
+      "id": "AUD-03",
+      "p": 1,
+      "title": "Browser Back can discard an unsaved edit after a failed save",
+      "scope": "Editor / data integrity",
+      "evidence": "Browser reproduction with failed PUT",
+      "detail": "After a forced save failure, browser Back left the editor without a recovery dialog. The server still had the old notes. navigate() is guarded, but popstate bypasses the guard; the unmount keepalive attempt also fails.",
+      "impact": "An unsaved note disappears even though the UI previously said it remained in the tab.",
+      "fix": "Coordinate Back/Forward with save/discard/cancel before unmount, keep URL/history coherent on cancellation, and preserve failed/conflicted drafts. Do not rely on keepalive for a successful save.",
+      "accept": "Back/Forward during dirty/error/conflict/in-flight states preserves the chosen outcome, including staying to recover.",
+      "refs": [
+        "src/lib/router.tsx:13",
+        "src/lib/router.tsx:20",
+        "src/pages/Editor.tsx:76"
+      ],
+      "shots": [
+        "08-save-error-before-back",
+        "09-save-error-after-back"
+      ]
+    },
+    {
+      "id": "AUD-04",
+      "p": 1,
+      "title": "Typing during Start saves B but starts a snapshot of A",
+      "scope": "Editor / session snapshots",
+      "evidence": "Delayed PUT + continued typing",
+      "detail": "The audit held the first save of version A, typed version B while Start waited, then released it. The created session contained A while the saved meeting later contained B.",
+      "impact": "The leader starts a meeting with stale material despite having entered and retained newer text.",
+      "fix": "Serialize saves and the final handoff around an acknowledged revision; freeze editing during the handoff or drain/recheck the latest intended version. Preserve conflict checks and existing live-session immutability.",
+      "accept": "Delayed save plus continued typing cannot create a stale fresh snapshot. Test concurrent flush callers and clear resume/new-session semantics.",
+      "refs": [
+        "src/pages/Editor.tsx:47",
+        "src/pages/Editor.tsx:104",
+        "server/index.ts:272"
+      ],
+      "shots": [
+        "10-start-stale-snapshot"
+      ]
+    },
+    {
+      "id": "AUD-05",
+      "p": 1,
+      "title": "Schema-accepted visual parameters can blank the whole app",
+      "scope": "Validation / recovery",
+      "evidence": "Accepted fixture + browser exception",
+      "detail": "An Orbit configuration with items as an object was accepted by the meeting API. Showing it threw “(e.items ?? []) is not iterable” and left the phone React root empty. Registered component keys do not validate their arbitrary props.",
+      "impact": "A malformed import or JSON parameter edit can remove all navigation and recovery UI during a meeting.",
+      "fix": "Validate component-specific configuration through a shared non-React contract. Contain visual rendering errors and show actionable authoring/runtime recovery instead of an empty root.",
+      "accept": "Reject invalid shapes and step counts with useful errors; valid legacy content remains supported; a damaged visual cannot blank the page.",
+      "refs": [
+        "shared/schema.ts:164",
+        "src/visuals/Orbit.tsx:6",
+        "src/pages/Editor.tsx:326"
+      ],
+      "shots": [
+        "extended-invalid-visual-crash"
+      ]
+    },
+    {
+      "id": "AUD-06",
+      "p": 1,
+      "title": "Phone visual steps are blank or stuck at step zero",
+      "scope": "Mobile / live teaching",
+      "evidence": "Every seed visual step + both-visible fixture",
+      "detail": "Orbit and Direction are blank at steps 0/1; Converge is blank through steps 0–5, appearing only at its final step. capture() removes all props before the last step. The fallback tests a React element, not its eventual null render. Separately, a both-visible Orbit at server step 2 still renders variant 1 because BlockView passes step=0.",
+      "impact": "The improved final diagrams are readable, but the phone cannot follow the explanation while it unfolds.",
+      "fix": "Send safe current/revealed visual content and step/state consistently to live and history views. Show an actual contextual fallback if a renderer cannot display a state. Coordinate with AUD-02 to avoid future-content leaks.",
+      "accept": "All intermediate steps work for screen/both visibility. Check current view, history, custom state and full serialized projections.",
+      "refs": [
+        "shared/session.ts:317",
+        "src/pages/Participant.tsx:325",
+        "src/pages/Participant.tsx:340",
+        "src/visuals/Orbit.tsx:109"
+      ],
+      "shots": [
+        "visual-b4-orbit-step-0",
+        "visual-b4-orbit-step-2",
+        "fixture-both-orbit-step2"
+      ]
+    },
+    {
+      "id": "AUD-07",
+      "p": 1,
+      "title": "An arrow key inside a menu advances the projector",
+      "scope": "Keyboard / live control",
+      "evidence": "Leader menu keyboard reproduction",
+      "detail": "With the main Scripture at step 0, opening «Меню встречи» and pressing ArrowRight changed the projector to step 1. The Reader has a shortcut guard, but menu keys reach the window-level handler.",
+      "impact": "Navigating a menu can reveal or move content unintentionally.",
+      "fix": "Make keyboard ownership explicit: stop handled menu events and make global shortcuts respect active menu/dialog contexts and handled events.",
+      "accept": "Menu keys affect only the menu/activated action. Check stage, phase, cursor and revision stay unchanged without an explicit requested command.",
+      "refs": [
+        "src/ui/kit.tsx:54",
+        "src/pages/Leader.tsx:118",
+        "src/pages/Leader.tsx:141"
+      ],
+      "shots": [
+        "extended-leader-menu-arrow"
+      ]
+    },
+    {
+      "id": "AUD-08",
+      "p": 1,
+      "title": "Block deletion and response resets have no recovery",
+      "scope": "Editing / destructive actions",
+      "evidence": "Audit-owned copy deletion + source review",
+      "detail": "Deleting one block immediately changed both UI and saved block count from 55 to 54, with no confirmation or undo. Round reset/restart actions also discard responses directly.",
+      "impact": "A mistaken menu activation can permanently remove prepared material or collected answers.",
+      "fix": "Use reversible undo where feasible or a clear product confirmation for destructive changes. Keep ordinary slide navigation and other reversible actions immediate.",
+      "accept": "Cancellation leaves persisted state unchanged; undo restores complete content/results; include keyboard and autosave timing.",
+      "refs": [
+        "src/pages/Editor.tsx:277",
+        "src/pages/Leader.tsx:552",
+        "src/pages/Leader.tsx:580"
+      ],
+      "shots": [
+        "extra-block-deleted"
+      ]
+    },
+    {
+      "id": "AUD-09",
+      "p": 2,
+      "title": "Long block menus are clipped by the editor scroll area",
+      "scope": "Menus / responsive layout",
+      "evidence": "Measured nested scroll bounds",
+      "detail": "At 1366×620 in the original eight-section meeting, the menu starts at y≈439 and ends at y=810 while .ed-main clips at y=620. Several section destinations and Delete are below the visible container.",
+      "impact": "Some actions are inaccessible or require obscure scrolling behavior. Horizontal viewport containment does not solve vertical clipping.",
+      "fix": "Use available-space positioning/flip, bounded internal scrolling, or a suitable portal/popover, preserving focus and keyboard behavior.",
+      "accept": "All items remain reachable near top/bottom of nested scroll areas on short desktop screens and phones, including long labels.",
+      "refs": [
+        "src/ui/kit.tsx:42",
+        "src/styles/app.css:147",
+        "src/styles/workspace.css:266"
+      ],
+      "shots": [
+        "extra-original-editor-menu"
+      ]
+    },
+    {
+      "id": "AUD-10",
+      "p": 2,
+      "title": "Scale choices overflow, and reversed ranges create impossible tasks",
+      "scope": "Activities / validation",
+      "evidence": "0–10 and 10–1 fixtures",
+      "detail": "A 0–10 scale expands a 320 px phone document to 362 px and cuts off the last choice. min=10,max=1 is accepted by the API, renders no options and leaves Send disabled.",
+      "impact": "Legitimate choices can be hidden, and an author can create an activity nobody can answer.",
+      "fix": "Reflow scales with usable targets and validate ordered/bounded safe ranges. Preserve legitimate zero/negative endpoints in the editor.",
+      "accept": "No missing choices/overflow for 0–10; reversed and unreasonable ranges are rejected with useful messages.",
+      "refs": [
+        "src/styles/phone.css:103",
+        "src/activities/PhoneInput.tsx:67",
+        "shared/schema.ts:93"
+      ],
+      "shots": [
+        "extended-scale-320",
+        "extended-invalid-scale"
+      ]
+    },
+    {
+      "id": "AUD-11",
+      "p": 2,
+      "title": "The Bible reference intersects the reader controls at 320 px",
+      "scope": "Reader / mobile hierarchy",
+      "evidence": "Text/control rectangle intersection + screenshot",
+      "detail": "The first word «Филиппийцам» intersects A− and A+ in the 320×568 reader header. The close button remains in bounds, so the existing test passes.",
+      "impact": "The reader header looks cramped and the reference competes with controls.",
+      "fix": "Reflow title/provenance and tools into deliberate rows or a compact arrangement. Preserve full text, accessible close and safe areas.",
+      "accept": "No text/control overlaps at 320–430 px, large type and short viewports. Check actual text bounds, not only Close.",
+      "refs": [
+        "src/ui/Reader.tsx:69",
+        "src/styles/phone.css:259"
+      ],
+      "shots": [
+        "extended-reader-header-320"
+      ]
+    },
+    {
+      "id": "AUD-12",
+      "p": 2,
+      "title": "The reader misses absent first and last verses",
+      "scope": "Scripture integrity",
+      "evidence": "Partial-passage fixture",
+      "detail": "A reference of Филиппийцам 3:1–21 containing only verses 2–20 displays 19 verses with no missing-verse notice. verseGaps() checks only gaps between supplied numbers.",
+      "impact": "A reader can reasonably infer the declared passage is complete when its boundaries are absent.",
+      "fix": "Compare unambiguous supported reference ranges to supplied verse numbers; explain unsupported/ambiguous numbering honestly and never fabricate text.",
+      "accept": "Leading/internal/trailing gaps, duplicates, empty content and ambiguous numbering have explicit accurate behavior.",
+      "refs": [
+        "src/ui/Reader.tsx:14",
+        "shared/session.ts:494"
+      ],
+      "shots": [
+        "11-reader-missing-edge-verses"
+      ]
+    },
+    {
+      "id": "AUD-13",
+      "p": 2,
+      "title": "A deleted session stays in a reconnecting stale state",
+      "scope": "Connectivity / recovery",
+      "evidence": "Connected session deletion, observed after 6.5 seconds",
+      "detail": "After deletion, the joined phone still shows «Переподключаемся» over «Вы подключены» and offers no meaningful exit/rejoin state. Terminal error handling is only used before any data exists.",
+      "impact": "Users are stranded retrying an unavailable meeting and receive contradictory connection feedback.",
+      "fix": "Handle terminal missing/revoked/unauthorized sessions after connection separately from temporary offline recovery. Preserve local writing and already loaded reading content where appropriate.",
+      "accept": "404/410, bad token and expired leader login have useful recovery and bounded retry behavior; ordinary offline reconnect still works.",
+      "refs": [
+        "src/lib/api.ts:50",
+        "src/pages/Participant.tsx:247",
+        "src/pages/Participant.tsx:266"
+      ],
+      "shots": [
+        "extended-deleted-session-6s"
+      ]
+    },
+    {
+      "id": "AUD-14",
+      "p": 2,
+      "title": "Local reflection claims a successful save after storage failure",
+      "scope": "Local drafts / trust",
+      "evidence": "Isolated QuotaExceededError simulation",
+      "detail": "When Storage.setItem throws, the helper swallows it and Reflection still shows «Сохранено на этом телефоне» after 700 ms.",
+      "impact": "The user may close the page believing a memory-only note is durable.",
+      "fix": "Track actual storage success, preserve in-memory writing, distinguish durable/memory-only/error states and provide simple copy/recovery. Keep reflections local-only.",
+      "accept": "Normal reload retains text; denied/quota storage does not claim saved; reader use preserves text in either case.",
+      "refs": [
+        "src/lib/api.ts:73",
+        "src/pages/Participant.tsx:451"
+      ],
+      "shots": [
+        "14-reflection-storage-unavailable"
+      ]
+    },
+    {
+      "id": "AUD-15",
+      "p": 2,
+      "title": "Media accessibility metadata cannot be prepared through the UI",
+      "scope": "Authoring / accessible media",
+      "evidence": "Editor source + rejected WebVTT upload",
+      "detail": "The schema supports role/dimensions/focus/track/transcript but MediaForm only exposes URL, alt and caption. Uploading .vtt returns 400. JSON can contain these fields, but the normal preparation flow cannot author them.",
+      "impact": "The new image/caption/transcript support is incomplete for ordinary leaders preparing a meeting.",
+      "fix": "Expose relevant media controls with plain labels and useful defaults; support validated local WebVTT with the correct MIME type and transcript editing, within the secure upload policy.",
+      "accept": "Create/save/edit/import/export accessible media through UI and verify a real caption/transcript fixture in both engines.",
+      "refs": [
+        "src/pages/Editor.tsx:402",
+        "shared/schema.ts:155",
+        "server/index.ts:245"
+      ],
+      "shots": []
+    },
+    {
+      "id": "AUD-16",
+      "p": 2,
+      "title": "Ordinary Scripture projections drop the provenance field",
+      "scope": "Public data / attribution",
+      "evidence": "Projection comparison",
+      "detail": "The source block has provenance and the dedicated reader receives it, but publicBlock() omits the field. The normal live/history renderer has a provenance branch that never receives this data.",
+      "impact": "The same passage has attribution in the reader but loses it in its normal phone display.",
+      "fix": "Include the safe attribution in relevant public projections while continuing to exclude body/source/private metadata.",
+      "accept": "Live, historical and reader Scripture paths have truthful attribution; tests inspect the allowed field list.",
+      "refs": [
+        "shared/session.ts:412",
+        "src/pages/Participant.tsx:397"
+      ],
+      "shots": []
+    },
+    {
+      "id": "AUD-17",
+      "p": 2,
+      "title": "Reader notice says a task will wait when the leader can close it",
+      "scope": "UX copy / live state",
+      "evidence": "Source and existing server lifecycle",
+      "detail": "«Можно дочитать — оно подождёт» implies reserved availability. The server closes answers when the leader advances, and reading does not reserve late submission.",
+      "impact": "The notice can encourage a participant to delay an answer that will no longer be accepted.",
+      "fix": "Describe current availability accurately and update the notice for closed/superseded tasks. Keep the explicit «К заданию» action and existing no-late-submit policy.",
+      "accept": "Open/closed/changed task states while reading are truthful, without forced close, focus stealing or automatic answers.",
+      "refs": [
+        "src/pages/Participant.tsx:298",
+        "shared/session.ts:197"
+      ],
+      "shots": []
+    },
+    {
+      "id": "AUD-18",
+      "p": 2,
+      "title": "Delayed route loading drops keyboard focus back to BODY",
+      "scope": "Accessibility / navigation",
+      "evidence": "Keyboard navigation + 300 ms GET delay",
+      "detail": "After opening the editor from a keyboard-focused link, the loading #main receives focus. When the loaded editor replaces that tree, focus becomes BODY.",
+      "impact": "The intended route focus handoff is lost on realistic network latency.",
+      "fix": "Keep a stable landmark or complete focus after the intended route content is ready. Scope it to navigation and avoid stealing focus on saves/SSE.",
+      "accept": "Delayed navigation/history/retry has useful visible focus; routine realtime updates leave writing focus unchanged.",
+      "refs": [
+        "src/main.tsx:48",
+        "src/pages/Editor.tsx:94"
+      ],
+      "shots": []
+    },
+    {
+      "id": "AUD-19",
+      "p": 2,
+      "title": "Reduced-motion menu/dialog overrides lose in the cascade",
+      "scope": "Motion / accessibility",
+      "evidence": "Computed styles with reducedMotion=reduce",
+      "detail": "The workspace dialog still computes animation-name:dialog-in and its menu pop-in. Early reduced-motion overrides are followed by equally specific base declarations, which win.",
+      "impact": "Users requesting reduced movement still get the normal workspace entrance animations.",
+      "fix": "Put scoped overrides after base rules or use a consistent cascade layer. Review loading feedback and other surfaces without removing functional feedback.",
+      "accept": "Computed menu/dialog/toast/loading/phone/stage motion respects the preference. Testing a nonanimated connection dot alone is insufficient.",
+      "refs": [
+        "src/styles/app.css:134",
+        "src/styles/app.css:147",
+        "src/styles/app.css:164"
+      ],
+      "shots": []
+    }
+  ],
+  "oldStatus": [
+    [
+      "UX-01",
+      "Improved",
+      "Section photos now use real phone images; Chromium and WebKit screenshots verify the composition."
+    ],
+    [
+      "UX-02",
+      "Partial",
+      "Final diagrams are readable, but intermediate/both-visible steps fail: AUD-06."
+    ],
+    [
+      "UX-03",
+      "Improved",
+      "Valid five-section total, no zero denominator in tested seed views."
+    ],
+    [
+      "UX-04",
+      "Partial",
+      "Phone media/failure handling exists; authoring controls and caption workflow remain incomplete: AUD-15."
+    ],
+    [
+      "UX-05",
+      "Asset limit",
+      "The cover is still 458×200; a real higher-resolution original is required."
+    ],
+    [
+      "UX-06",
+      "Partial",
+      "Persistent reader works, including WebKit Back; AUD-11/12/16/17 remain."
+    ],
+    [
+      "UX-07",
+      "Improved",
+      "Original outline toolbar overflow is absent in the rechecked width matrix."
+    ],
+    [
+      "UX-08",
+      "Improved",
+      "Original editor document overflow is absent in the rechecked width matrix."
+    ],
+    [
+      "UX-09",
+      "Improved",
+      "Section fields/tabs reflow; nested menus still need AUD-09."
+    ],
+    [
+      "UX-10",
+      "Improved",
+      "Import layout has explicit narrow-screen stacking; dialog source reviewed."
+    ],
+    [
+      "UX-11",
+      "Improved",
+      "Mobile leader has pane selection and a stable Next bar; menu clipping remains separate."
+    ],
+    [
+      "UX-12",
+      "Improved",
+      "Current regression suite verifies task scroll reset and no reset from another participant’s answer."
+    ],
+    [
+      "UX-13",
+      "Improved",
+      "Measured dock height replaces the fixed 67 px assumption."
+    ],
+    [
+      "UX-14",
+      "Partial",
+      "Normal Link/start saves pass, but Back and in-flight typing still lose consistency: AUD-03/04."
+    ],
+    [
+      "UX-15",
+      "Improved",
+      "Named load/error/retry states now exist and basic failure tests pass."
+    ],
+    [
+      "UX-16",
+      "Partial",
+      "Temporary offline behavior improved; terminal session removal fails: AUD-13."
+    ],
+    [
+      "UX-17",
+      "Improved",
+      "Phone fields now have labels; storage-success feedback is still false under failure: AUD-14."
+    ],
+    [
+      "UX-18",
+      "Partial",
+      "Native choice/menu/reorder work was added; AUD-07/09 remain."
+    ],
+    [
+      "UX-19",
+      "Partial",
+      "Page titles/landmarks added; delayed route focus fails: AUD-18."
+    ],
+    [
+      "UX-20",
+      "Partial",
+      "Phone motion improved; workspace cascade defeats reduced-motion overrides: AUD-19."
+    ],
+    [
+      "UX-21",
+      "Improved, scoped",
+      "Meaningful workspace text tokens were raised; this is not an exhaustive contrast conformance certificate for arbitrary themes."
+    ],
+    [
+      "UX-22",
+      "Improved, scoped",
+      "Leader no longer receives participant nickname/token maps and copy acknowledges server storage. Future teaching content still leaks separately: AUD-02."
+    ],
+    [
+      "UX-23",
+      "Improved",
+      "Search/filter state/reset and compact filters were implemented; preserve them."
+    ],
+    [
+      "UX-24",
+      "Improved",
+      "Preview toolbar reflows in Chromium and WebKit spot checks."
+    ],
+    [
+      "UX-25",
+      "Partial",
+      "Phone players/fallback/transcript exist; captions/media authoring and real playback coverage need AUD-15."
+    ],
+    [
+      "UX-26",
+      "Partial",
+      "Tests expanded to 37 unit + 15 E2E, but the new cases above still pass unnoticed."
+    ]
+  ],
+  "sources": [
+    [
+      "YouVersion — Android reader settings",
+      "https://help.youversion.com/l/en/article/mya0fknmzo-bible-settings-android",
+      "A dedicated reader with font-size and display settings supports comfortable reading. Apply that principle to the main passage; an external API integration is unnecessary."
+    ],
+    [
+      "YouVersion — Web Bible tab",
+      "https://help.youversion.com/l/en/article/qi1gf7u75f-bible-com-bible",
+      "Explicit book/chapter/version context and direct passage access. Keep the meeting passage reference visible and its actual text one action away."
+    ],
+    [
+      "BibleProject app",
+      "https://bibleproject.com/app/",
+      "Phone-oriented Scripture resources and reflection content. Use a readable content layout with supporting visuals rather than a miniature presentation."
+    ],
+    [
+      "Mentimeter — Presentation versus Survey mode",
+      "https://help.mentimeter.com/en/articles/410899-how-the-presentation-mode-affects-your-menti-live",
+      "Clear distinction between a presenter-controlled session and independent audience progression. Our local reader/history should remain separate from leader control; retain this app’s no-late-submit policy."
+    ],
+    [
+      "Slido — Live polling",
+      "https://www.slido.com/features-live-polling",
+      "Separate participant/presenter surfaces, QR/link joining and live feedback. These support the existing three-surface model; competitive features are outside this product’s brief."
+    ],
+    [
+      "ProPresenter — Stage screen",
+      "https://support.renewedvision.com/hc/en-us/articles/360041407794-Using-a-Stage-Screen-to-its-Full-Potential",
+      "Presenter layouts make current/next text, previews and private notes available intentionally. Keep those controls clear and reachable on a mobile leader screen."
+    ],
+    [
+      "OWASP — File upload guidance",
+      "https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html",
+      "Treat uploaded files as untrusted; enforce a deliberate format/serving policy. This supports the boundary correction in AUD-01."
+    ],
+    [
+      "MDN — CSP sandbox",
+      "https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/sandbox",
+      "A response sandbox can restrict a document’s script/origin privileges. Apply an appropriate reviewed policy to untrusted uploads rather than relying on image embedding."
+    ],
+    [
+      "W3C — Reflow",
+      "https://www.w3.org/WAI/WCAG22/Understanding/reflow.html",
+      "Ordinary content should remain usable at the equivalent of 320 CSS px, with scoped exceptions for genuinely two-dimensional content."
+    ],
+    [
+      "W3C — Focus not obscured",
+      "https://www.w3.org/WAI/WCAG22/Understanding/focus-not-obscured-minimum.html",
+      "Keyboard focus should remain at least partly visible. Clipped menus and lost focus need actual keyboard/geometry verification."
+    ],
+    [
+      "W3C — Target size minimum",
+      "https://www.w3.org/WAI/WCAG22/Understanding/target-size-minimum.html",
+      "WCAG 2.2 AA uses 24×24 px or applicable exceptions. The stronger 44 px coarse-pointer target remains a product choice."
+    ],
+    [
+      "MDN — Range requests",
+      "https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Range_requests",
+      "Range responses are relevant to media transport/seek behavior. An ignored image Range request alone does not prove a video playback defect."
+    ],
+    [
+      "Vercel — Web Interface Guidelines",
+      "https://raw.githubusercontent.com/vercel-labs/web-interface-guidelines/main/command.md",
+      "Checklist used for semantic controls, focus, forms, layout, state, images and motion; findings are evaluated against this application’s actual behavior."
+    ]
+  ]
+}

@@ -1,0 +1,135 @@
+You are the senior frontend/product engineer working in /Users/achimari/Desktop/vstrecha. Implement the mobile and UI/UX corrections below in the existing «Встреча» application. This is an implementation task: inspect the current repository, make the changes, verify them in browsers, and report the resulting behavior. Do not stop after a plan or another audit.
+
+CONTEXT AND SCOPE
+
+The user reports that images look bad on mobile and specifically requests a button to open the main Bible text. An audit on 2026-12-05 found additional issues. The audit and evidence are in artifacts/mobile-ux-audit/audit.html, browser-evidence.json, supplement-evidence.json, and screenshots/. Read them, but reproduce findings against the current tree: line numbers and metrics describe the audited version.
+
+Read CLAUDE.md and .claude-data/docs/{ARCHITECTURE,DESIGN_SYSTEM,ACTIVITIES}.md first. Preserve the Russian interface, Onest/Literata/JetBrains Mono typography, warm dark surfaces, orange/brass accents, local-first operation, and the distinction between leader workspace, projector, and participant phone. Improve this product rather than replacing it with a generic dashboard or landing page. Keep existing content, IDs, reveal rules, activity rounds, clicker controls, session snapshots, drafts, and privacy boundaries. Do not add leaderboards, scores, new accounts, unrelated functionality, remote fonts, or a mandatory external Bible service. Avoid new dependencies unless they solve a concrete requirement better than the existing stack.
+
+Use the existing architecture: React + TypeScript + Vite, CSS tokens, shared/schema.ts as the data schema, shared/session.ts as the live-session authority, authenticated server routes and role-specific projections. Never send Meeting, block.body, source, future discussion prompts, unrevealed big ideas, activity consequences, or unapproved responses to participants as a shortcut. Keep explicit server authorization. Work on an isolated DATA_DIR; do not overwrite the user's running sessions or saved meeting files to run tests.
+
+EVIDENCE THAT MUST INFORM THE FIX
+
+At 390 CSS pixels the outline document expands to 593 px and the editor to 873 px. At 768 px the editor still expands to 881 px. At 320 px even the library expands to 328 px. The mobile section view embeds a 1920×1080 projector canvas into a roughly 350×197 px frame. Its ledger photo becomes about 350×73 px and the running-track photo about 139×197 px. Orbit labels render at about 4.4 CSS px. Miniature section counters show “02 / 00” because the phone miniView supplies outline: [].
+
+Other reproductions: changing the meeting title then immediately following the brand link loses the edit during the 800 ms autosave delay; switching from Scripture at scrollY=1500 to the sorting task leaves the phone at scrollY=552, beyond the task heading. The leader payload includes raw answer pid values and a nicks map that can be joined, despite the welcome screen promising anonymity from the leader. A forced initial SSE failure leaves a “Подключение…” screen without a useful recovery action. A forced meeting-list 503 leaves an empty library plus a temporary toast.
+
+These are measured findings. Desktop Playwright Chromium was used, with mobile viewport/touch emulation for participants. This is not a real-device Safari or Android-keyboard certification. The installed WebKit revision did not match Playwright, so Safari still needs explicit verification. Existing baseline: npm run build, 29 unit tests, and 6 Playwright E2E tests passed. Passing them alone is insufficient.
+
+IMPLEMENT IN THE FOLLOWING ORDER
+
+1. CORRECT MOBILE PHOTOS AND VISUALS — findings UX-01 through UX-05
+
+Inspect src/pages/Participant.tsx (PublicContent, ReviewCard, miniView), src/styles/phone.css, src/visuals/types.ts, src/visuals/index.ts, and src/visuals/{PassageMap,Orbit,Direction,Converge,MullerLyer}.tsx, and src/stage/Stage.tsx.
+
+For participant live view AND history, replace tiny projector-slide embeds as the primary content with layouts designed for a phone. Preserve the fixed projector canvas for actual projector output and intentional presenter previews.
+
+For section headers, show the section title once, a readable passage reference, the photo as a real image/figure, and compact progress only when reliable public metadata exists. Do not duplicate the heading inside an image of a slide. Do not pass an empty outline and render a zero denominator. If a counter cannot be computed without private data, omit it. Any new public section metadata must be a minimal allowlist with counts/references only; meeting.outline also includes unrevealed ideas and must not be copied wholesale to the phone.
+
+Add responsive Phone renderers where appropriate in the existing visual registry. PassageMap should become a readable mobile section view; Orbit should stack the two comparisons or provide a comprehensible reflowed diagram; Direction should make the source/destination and Greek/Russian labels readable; Converge should preserve its revealed meaning with readable labels or a concise equivalent. Do not just enlarge the SVG viewBox or put the same tiny Stage inside another card. Primary explanatory labels should be at least 16 CSS px; secondary annotations at least 14 px. Use real text or accessible descriptions for the meaning. Respect the captured reveal step: mobile rendering must not disclose a later comparison or conclusion.
+
+Treat actual photos and information graphics differently. The generic .ph-img currently forces aspect-ratio:4/3 + object-fit:cover. Use intrinsic proportions or a deliberate bounded crop for photographs, with a meaningful focal point. Show diagrams and images containing information in full by default. Allow an accessible “Открыть изображение” action for inspection where useful, with a labelled close action, correct focus behavior, and no effect on the live session. Avoid a tall portrait photo swallowing the whole phone screen. Display existing captions when present. Keep intentional empty alt text for decorative images, and meaningful alt text for informative ones. Provide sensible loading and broken-image states that retain relevant context, not a broken image glyph or a blank unexplained hole.
+
+Reserve image space with accurate dimensions/aspect ratio. Use appropriately sized local variants/srcset/sizes only when corresponding real assets exist. The library cover is just 458×200; CSS cannot restore missing detail on a DPR 2–3 phone. Locate a higher-resolution original if available; otherwise preserve the current asset and disclose this limitation rather than inventing larger URLs, silently upscaling it, or claiming the resolution is fixed. Keep local assets and attribution.
+
+Acceptance: b3-head and b5-head look intentional at 320/360/390/430 px; no tiny slide-within-a-phone, duplicated headings, “02 / 00”, hidden subject, or required labels at 4–8 px. Verify Orbit, Direction, Converge, and Müller-Lyer in live and historical states. Verify portrait, landscape, informative, missing, and slow-loading image cases. Projector compositions and reveal timing remain correct.
+
+2. ADD A PERSISTENT MAIN-BIBLE-TEXT BUTTON AND READER — UX-06
+
+Make “Библейский текст” a stable, clearly labelled action on the participant screen, available after joining while waiting, viewing a live slide, browsing history, answering a task, and during a pause. Keep it available for an already joined participant after the session ends. Also provide a clearly labelled reading action beside the main passage reference in the leader workspace and outline. Opening the reader is a local reading action and must never send a show/stage/navigate/activity command or change the projector.
+
+The current meeting's main passage is Филиппийцам 3:1–21, stored in the b1-read scripture block with all 21 verses. Reference text in meeting.ref is insufficient by itself. Use an explicit reusable designation for the primary scripture block/passage, not a hardcoded meeting ID, a runtime scrape of source/body, or concatenation of overlapping excerpts. Make any new schema field optional/backward compatible. Preserve the designation and any structured provenance through JSON/Markdown import/export where the format supports it; test those round trips and existing content without the new fields. Provide a deterministic, unambiguous fallback for existing meetings; when there is no suitable full passage, show a clear unavailable state and let the leader designate an existing public scripture block in the editor. Do not fabricate missing verses.
+
+Expose only the designated public passage through a minimal participant projection or participant-authenticated route: reference, verse numbers/text, and truthful provenance if available. The primary Bible passage is intentionally readable independently of the current slide; this explicit exception does not authorize exposing other future content. Validate references on the server and keep leader-only scriptures private. Use the session's meeting snapshot for a live session. Do not read the latest edited meeting in place of its snapshot. The reader must not depend on visiting that slide first or making a request to an external Bible provider.
+
+Use a full-height reading sheet/dialog on narrow phones and a bounded reading panel/dialog on larger screens. Keep the reference and close control easy to reach. Use comfortable ~19–21 px reading text, ~1.55–1.7 line height, clear verse numbers, restrained readable line length, and native text selection. A small A−/A+ control can persist a local reading-size preference if implemented without extra clutter. The currently discussed verse/subrange can be highlighted only when the projection actually supplies it; do not guess it from the participant's historical view.
+
+Important provenance detail: b1-read.body says verses 1–2 were added from Синодальный перевод (SYNO), while verses 3–21 follow the outline's wording. Do not falsely label the entire existing passage as a verified unmodified SYNO translation. Preserve the supplied text; use truthful wording such as “Текст встречи” and structured provenance if available. Never invent a translation label.
+
+Opening/closing the reader must preserve the current answer draft, reflection, history position, and underlying scroll position. Restore focus to the trigger. Escape and an explicit close button work; focus stays in the modal and background controls are inert. Browser Back should close the reader first if you integrate it into history; it must not disconnect the participant. If a new task opens while reading, show a calm accessible notice and an explicit “К заданию” action, without forcibly closing the reader or losing the reading position. Preserve already loaded passage text through a temporary reconnect. Do not claim offline first-load support or add a service worker as a side project.
+
+Acceptance: open the complete passage with one tap from waiting, live, history, poll, sort, reflection, paused, and ended states. Close it and continue the exact draft; the projector, other participant, response count, round, and server revision remain unchanged by reading. Test no passage, hidden/invalid designation, existing meeting without new fields, missing verses, and session-vs-editor snapshot differences.
+
+3. FIX RESPONSIVE WORKSPACE LAYOUTS — UX-07 through UX-11 and UX-24
+
+Inspect Topbar.tsx, Outline.tsx, Editor.tsx, Preview.tsx, Leader.tsx, app.css, and workspace.css.
+
+Reflow outline/editor top bars at narrow widths. Keep the primary action, current context, and save status visible; group secondary actions in an accessible overflow menu or a separate row. Do not fix width overflow by hiding the body scrollbar while leaving actions offscreen. Verify 320, 360, 390, 430, 768, 1024, 1366, and 1440 px, including 200% zoom. Add min-width:0 where necessary, allow labels to wrap deliberately, and prevent 34 px tabs from containing a two-line label that overlaps the underline. The editor's section-title input currently collapses to ~51 px because a 170 px reference field and tiny action buttons share one row. Give the title useful width, put the reference on another row, and group reorder/delete controls. Bound the fixed 480 px block-type picker to the viewport.
+
+The import dialog's file action and helper text currently share one row on mobile, squeezing the helper into a tall narrow column. Stack them and keep validation/actions visible with a short viewport and keyboard. Fix Preview's mobile bottom toolbar so its long descriptive status does not collide with navigation; keep a compact understandable status and reachable Back/Next. A projector preview may remain letterboxed: it is not the participant reader.
+
+Keep the mobile leader's “Сейчас на экране”, next step, and active activity controls easy to reach when the focused notes are long. Use a compact stable control area or a purposeful small-screen switch between content and controls; don't force the user to scroll past the entire notes just to close voting. Preserve the difference between selecting a block and sending it to the projector.
+
+Increase coarse-pointer workspace targets to at least 44×44 CSS px with real hit areas and enough spacing. Existing library action icons are 26×26, most buttons are 26–32 px, and the participant's question link is ~38 px tall. Dense desktop controls may remain appropriately compact. Do not describe 44 px as the WCAG 2.2 AA minimum: SC 2.5.8 uses 24 px with exceptions; 44 px is this project's stronger mobile usability target.
+
+Acceptance: no unintended document-level horizontal scrolling or unreachable actions across the width matrix; title/section fields remain editable; mobile toolbar labels do not overlap; meaningful content and primary actions remain visible with zoom and short viewports.
+
+4. FIX CONTENT/SCROLL/NAVIGATION STATE — UX-12 and UX-13
+
+Participant.tsx remounts .ph-main on a block change but never manages scroll. Reproduce Scripture scrollY=1500 -> show b3-sort: the new screen starts near the bottom at scrollY=552. Reset or restore scroll based on meaningful identity changes, not every SSE revision. Entering a new live task should start at its heading. Votes, online counts, and other people's answers must not reset scroll, selections, focus, or drafts. Historical entries and the Bible reader should have deliberate independent positions; returning from the reader should restore the task exactly. Do not yank users who are intentionally reviewing history into the live task.
+
+Treat the send action, history navigation, question affordance, safe area, and new Bible action as one considered mobile layout. Replace the brittle hardcoded .ph-send bottom:67px assumption with layout that accounts for actual visible rows and safe-area insets. Keep enough scroll padding so focused fields and the final sorting card can be seen above controls. Check the real iOS/Android virtual keyboard or explicitly report if unavailable. Confirm both bottom controls and text remain usable in portrait/landscape, at 200% zoom, and when answering and asking a question.
+
+5. PREVENT LOST EDITS AND IMPROVE RECOVERY — UX-14 through UX-16
+
+The 800 ms editor autosave timeout is cancelled on unmount. beforeunload does not cover this app's History API Link navigation, and the current warning also omits save='error'. Fix internal navigation and start/preview/export handoffs so they either save the latest valid data before proceeding or offer a concrete save/discard/cancel resolution. Avoid a stale session snapshot when “Начать” is clicked immediately after an edit. Preserve edits on failed/conflicting saves; provide a persistent readable status, retry/recovery, and appropriate navigation protection. Keep the existing optimistic concurrency baseUpdatedAt contract. Do not present “saved” before the server acknowledges the current content.
+
+Replace toast-only or blank-page fetch failures in Library, Outline, Editor, Preview, and LeaderOnly with explicit loading/error/retry states. A failed meeting-list request should not look like a real empty library. Handle a missing meeting/session distinctly. Do not leave an empty authentication shell forever or treat an unverified network failure as successful authorization. Keep toasts for supplemental feedback.
+
+Distinguish “Подключаемся…”, “Связь потеряна. Переподключаемся…”, and a terminal unavailable/ended session. Consume useLive.error where appropriate. Preserve usable last-known content but identify it as stale; don't label a live session with a green current badge while disconnected. Offer useful retry/rejoin/back actions. Join, Welcome, question submission, and creation actions need pending feedback and duplicate-submit protection, as SendBar already has. Initial SSE failure must not result in indefinite unexplained “Подключение…”. Keep reconnection and token behavior compatible with existing server rules.
+
+6. ACCESSIBILITY, MOTION, AND HONEST FEEDBACK — UX-17 through UX-22
+
+Label Reflection, Ask, text-answer, word-cloud and board fields independently of placeholders. Associate errors/help/counters with their fields, use aria-invalid where applicable, and announce validation, accepted answers, save state, task availability, and connection changes appropriately. A live result counter must not create incessant screen-reader announcements. Give an activity group its question as an accessible name.
+
+Repair keyboard semantics: Menu currently renders role=menu without menuitem/focus/Arrow navigation behavior; opening it leaves focus on the trigger and ArrowDown does nothing. Either implement a complete menu interaction or use an appropriate simpler disclosure/list of normal buttons. Maintain Escape/outside dismissal and focus return. Choice currently assigns radio roles to buttons without roving focus/arrow-key behavior: prefer native radio/checkbox inputs with styled labels or implement the full expected pattern. Editor .ed-blk-head and draggable .ed-grip need keyboard/tap alternatives; use semantic expansion buttons and explicit move actions, including moving blocks between sections. The clickable leader preview .pv-frame and clickable scripture verses need keyboard-accessible equivalents. Preserve the native dialog's focus benefits and give every dialog a name via aria-labelledby/label; the create dialog currently passes no label.
+
+Fix heading hierarchy and add sensible page titles/main landmarks/skip navigation for the workspace. Do not create a heading for every decorative label. Keep focus visible and unobscured by sticky controls, and announce meaningful route/task changes without stealing focus on every realtime update.
+
+Respect prefers-reduced-motion across all surfaces. The current phone media query omits the infinite breathe animation on .ph-wait-mark, the .ph-check pop, and global .dot-live pulse; stage-specific reduced-motion rules do not cover those. Stop decorative loops and remove nonessential movement for that preference while preserving reveal logic.
+
+Improve contrast where essential text currently uses --fg-4 (#57585e) on --bg (#0c0d0f), about 2.74:1. Keep normal meaningful text at 4.5:1 and relevant non-text controls/indicators at 3:1, testing actual foreground/background pairs in both meeting palettes. Disabled controls and purely decorative marks have different requirements; do not flatten the visual hierarchy by brightening everything indiscriminately.
+
+Correct the anonymity claim. Welcome currently says “Ответы анонимны: ведущий не видит, кто что ответил.” server/index.ts leaderView spreads runs containing response.pid and sends a nicks map keyed by pid. Prefer making the promised anonymity real: send the leader only aggregates and the minimal moderation information actually required, without a response-to-pseudonym join path. Keep identity handling internal for deduplication and participant-specific drafts/mine. Audit JSON and CSV/export/download surfaces, questions, text moderation, and session retrieval as applicable; do not break moderation while stripping identifiers. Update copy to accurately describe the verified boundary, including the limits of a self-hosted server. Never claim operator-proof anonymity when the server stores identifying mappings. At minimum remove the false promise immediately; acceptance requires a documented, tested UI/API privacy contract.
+
+7. COMPLETE LOWER-PRIORITY CONSISTENCY FIXES — UX-23 through UX-26
+
+Library: keep search and useful filter state when visiting a meeting and returning; provide a visible “Сбросить фильтры” and relevant empty-state feedback. The archive empty state currently says “В архиве пусто” even when a query/filter excludes archived meetings; distinguish those cases. Collapse secondary filters under a labelled mobile disclosure if that improves the first content screen, while showing the active-filter count. Keep the search directly available. Do not add needless pagination or virtualization for one meeting.
+
+Phone media completeness: PublicContent currently renders only image media, despite the schema supporting audio/video, and ignores media.caption. Add appropriate native accessible playback and captions/transcript affordances when provided, or a clear supported-content fallback. Never autoplay audio or inject arbitrary imported HTML. Verify these paths with explicit isolated fixtures rather than claiming the seed meeting contains them.
+
+UX-26 requires regression coverage for the failures that currently pass the existing suite; use the concrete verification scenarios below.
+
+Readability and feedback consistency: the main passage already uses comfortable 19 px/1.6 text; retain that strength, and use the same quality for the new reader. Keep visible “Текущий экран”/history distinctions and plain “К текущему” recovery. Keep privacy text for local reflections accurate: they remain on the device and must not begin uploading as a side effect of this work. Add concise feedback for saved local reflections without pretending to sync them to the server.
+
+DESIGN ANALOGUES / RATIONALE
+
+Use these as evidence for interaction patterns, not layouts to copy or proof that our authenticated flows have been tested:
+- YouVersion reader settings: passage-first reading, readable typography, adjustable text. https://help.youversion.com/l/en/article/mya0fknmzo-bible-settings-android
+- YouVersion web Bible tab: explicit book/chapter/version context and direct passage access. https://help.youversion.com/l/en/article/qi1gf7u75f-bible-com-bible
+- BibleProject app: Scripture and reflection resources presented as content built for a phone. https://bibleproject.com/app/
+- Mentimeter presentation modes: clear presenter-controlled live participation versus independent navigation. Borrow the distinction; keep this app's existing no-late-submit policy. https://help.mentimeter.com/en/articles/410899-how-the-presentation-mode-affects-your-menti-live
+- Slido live polling: simple participant/presenter surfaces, QR/link join, clear live feedback. Borrow these patterns without competitive scoring. https://www.slido.com/features-live-polling
+- ProPresenter stage screen: current/next content and private notes kept clear for the presenter. https://support.renewedvision.com/hc/en-us/articles/360041407794-Using-a-Stage-Screen-to-its-Full-Potential
+- W3C reflow: https://www.w3.org/WAI/WCAG22/Understanding/reflow.html
+- W3C target sizes: https://www.w3.org/WAI/WCAG22/Understanding/target-size-minimum.html
+- Review checklist: https://raw.githubusercontent.com/vercel-labs/web-interface-guidelines/main/command.md
+
+VERIFICATION AND COMPLETION
+
+Work in coherent slices: mobile media/visuals; main Scripture reader and safe projection; responsive controls; scroll/drafts/save/recovery; accessibility/privacy. Add meaningful regression tests for changed behavior and public data boundaries. Do not weaken existing assertions, skip tests, insert suppression comments, or change reveal semantics to obtain passing checks.
+
+Required new regression scenarios:
+1. New main-passage projection contains exactly the designated verses and public metadata; no body/source/future questions/unrevealed ideas, no hidden scripture fallback, and snapshot behavior is correct.
+2. Opening/closing the reader during a partially answered poll/sort/reflection preserves the draft, round, local history position, scroll, and projector state. A second participant is unaffected.
+3. Reader supports all 21 current verses, no-passage/legacy/malformed cases, a pause, session end, reconnect, and a new task while reading.
+4. Scripture scroll -> new task starts at the heading. SSE votes do not reset scroll/focus/selection. Review history still remains local and read-only.
+5. Immediate internal navigation and immediate Start after an edit do not lose data; failed/conflicting saves preserve edits and have recovery.
+6. Mobile section photos and visual labels are readable, counters valid, captions/failures handled, and reveal steps preserved. Check live and historical renderers separately.
+7. Width matrix has no unintentional document overflow or clipped primary actions. Include library/outline/editor/leader/preview, not only the leader route covered by current tests.
+8. Keyboard-only menu/radio/dialog/reorder flow; named fields; focus visibility/return; reduced-motion loops disabled; contrast verified for important text.
+9. Leader/API privacy contract and moderation still work; participant data cannot join an answer back to a nickname if the UI promises that boundary.
+
+Run npm run check, npm test, npm run build, and npm run test:e2e. Also do focused Playwright/browser checks at 320/360/390/430/768/1024/1366/1440 px, phone DPR 2–3, short portrait/landscape viewports, 200% zoom, reduced motion, delayed/failed media, failed API/SSE, and keyboard navigation. Test a real mobile browser/virtual keyboard or WebKit if available, and state actual limits. Do not equate Chromium device emulation with a real iPhone test.
+
+Save before/after screenshots and a short results file under artifacts/mobile-ux-fix/. Report: what changed, files/architecture touched, exact checks passed, before/after mobile evidence, whether every UX finding is resolved, and any remaining asset/device limitations. Keep the final explanation concise. Do not deploy, publish, push, or merge unless separately requested.

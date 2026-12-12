@@ -236,6 +236,11 @@ test('встреча от библиотеки до завершения', async
   await p1.click('button:has-text("Отправить ответ")');
   await expect(leader.locator('.act-status')).toContainText('1 / 2');
   await act(leader, 'Сбросить ответы');
+  // Сброс удаляет ответы — только после подтверждения; «Отмена» ничего не меняет.
+  await leader.locator('dialog.dialog').getByRole('button', { name: 'Отмена' }).click();
+  await expect(leader.locator('.act-status')).toContainText('1 / 2');
+  await act(leader, 'Сбросить ответы');
+  await leader.locator('dialog.dialog').getByRole('button', { name: 'Сбросить ответы' }).click();
   await expect(leader.locator('.act-status')).toContainText('0 / 2');
   await expect(p1.locator('.ph-option')).toHaveCount(3);
 

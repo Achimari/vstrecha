@@ -15,4 +15,4 @@ export const VISUALS: Record<string, VisualDef> = {
   'passage-map': passageMap,
 };
 
-export type { VisualCtx, VisualDef } from './types.ts';
+export type { VisualCtx, VisualDef, PhoneCtx } from './types.ts';

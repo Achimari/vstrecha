@@ -7,9 +7,10 @@ import crypto from 'node:crypto';
 import QRCode from 'qrcode';
 import { Meeting, uid, meetingStats } from '../shared/schema.ts';
 import {
-  Command, applyCommand, newSession, submitAnswer, toParticipant, toScreen, runResults, findBlock, plan, historyFor,
+  Command, applyCommand, newSession, submitAnswer, toParticipant, toScreen, runResults, findBlock, plan, historyFor, passageOf, leaderRuns,
   type SessionState, type Join,
 } from '../shared/session.ts';
+import { meetingIssues } from '../shared/activities.ts';
 import * as store from './store.ts';
 
 const PORT = Number(process.env.PORT ?? 3000);
@@ -88,15 +89,22 @@ const queued = new Set<string>();
 
 const online = (code: string) => new Set([...(clients.get(code) ?? [])].filter((c) => c.role === 'participant').map((c) => c.pid)).size;
 
+/**
+ * Проекция ведущего. Контракт приватности: ни идентификаторов участников, ни псевдонимов, ни времени ответов —
+ * только тексты для модерации, итоги и счётчики (см. leaderRuns). Связь ответа с подключением остаётся
+ * только внутри сервера (защита от повторного ответа) и в файле сессии на этом сервере до удаления данных.
+ */
 function leaderView(s: SessionState) {
-  const { meeting: _m, participants, history: _h, ...rest } = s;
+  const { meeting: _m, participants: _p, history: _h, runs, questions, ...rest } = s;
   const results: Record<string, unknown> = {};
-  for (const [id, run] of Object.entries(s.runs)) {
+  for (const [id, run] of Object.entries(runs)) {
     const b = findBlock(s.meeting, id);
     if (b?.activity) results[id] = runResults(b, run, false);
   }
-  const nicks = Object.fromEntries(Object.entries(participants).map(([pid, p]) => [pid, p.nick ?? null]));
-  return { ...rest, results, nicks, online: online(s.code), join: joinOf(s), now: Date.now() };
+  return {
+    ...rest, runs: leaderRuns(runs), questions: questions.map(({ pid: _pid, ...q }) => q),
+    results, online: online(s.code), join: joinOf(s), now: Date.now(),
+  };
 }
 
 function viewFor(s: SessionState, c: Client) {
@@ -156,6 +164,12 @@ const pidByToken = (s: SessionState, t: string | null) =>
 
 /* ---------- Маршруты ---------- */
 
+/** Параметры визуалов и шкал, которые схема пропускает, но которые сломают показ: отклоняются с указанием поля. */
+const checkMeeting = (m: Meeting) => {
+  const issues = meetingIssues(m);
+  if (issues.length) fail(400, `Ошибка проверки: ${issues.slice(0, 3).join('; ')}`);
+};
+
 const getSession = (code: string) => sessions.get(code.toUpperCase()) ?? fail(404, 'Встреча с таким кодом не найдена');
 
 function summary(m: Meeting) {
@@ -201,6 +215,7 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
       const body = await json(req);
       const parsed = Meeting.safeParse({ ...body, id: uid(), createdAt: undefined, updatedAt: undefined });
       if (!parsed.success) fail(400, `Данные встречи не прошли проверку: ${parsed.error.issues.slice(0, 3).map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}`);
+      checkMeeting(parsed.data!);
       store.saveMeeting(parsed.data!);
       return send(res, 201, parsed.data);
     }
@@ -217,6 +232,7 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
       if (body.baseUpdatedAt && body.baseUpdatedAt !== prev!.updatedAt) fail(409, 'Встречу изменили в другой вкладке. Обновите страницу.');
       const parsed = Meeting.safeParse({ ...body, id: prev!.id, createdAt: prev!.createdAt, updatedAt: new Date().toISOString() });
       if (!parsed.success) fail(400, `Ошибка проверки: ${parsed.error.issues.slice(0, 3).map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}`);
+      checkMeeting(parsed.data!);
       store.saveMeeting(parsed.data!);
       return send(res, 200, parsed.data);
     }
@@ -238,9 +254,14 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
     case 'POST /uploads': {
       requireLeader(req);
       const name = (url.searchParams.get('name') ?? 'file').replace(/[^\w.-]+/g, '_').slice(-60);
-      if (!/\.(png|jpe?g|webp|gif|svg|mp4|webm|mov|mp3|m4a|ogg|wav)$/i.test(name)) fail(400, 'Поддерживаются изображения, видео и аудио');
+      const ext = path.extname(name).toLowerCase();
+      if (ext === '.svg') fail(400, 'SVG не принимается: файл может содержать исполняемый код. Сохраните схему как PNG или WebP.');
+      if (!UPLOAD_EXT.has(ext)) fail(400, 'Поддерживаются изображения (PNG, JPEG, WebP, GIF), видео, аудио и субтитры WebVTT (.vtt)');
+      const data = await readBody(req, ext === '.vtt' ? 1 << 20 : 200 << 20);
+      const bad = uploadProblem(ext, data);
+      if (bad) fail(400, bad);
       const file = `${token(6)}-${name}`;
-      fs.writeFileSync(path.join(store.UPLOADS, file), await readBody(req, 200 << 20));
+      fs.writeFileSync(path.join(store.UPLOADS, file), data);
       return send(res, 201, { url: `/uploads/${file}` });
     }
 
@@ -268,6 +289,8 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
       const existing = [...sessions.values()].find((s) => s.meeting.id === meetingId && s.status !== 'ended');
       if (existing && !fresh) return send(res, 200, { code: existing.code });
       const meeting = store.getMeeting(String(meetingId)) ?? fail(404, 'Встреча не найдена');
+      const issues = meetingIssues(meeting!);
+      if (issues.length) fail(400, `Встречу нельзя начать — исправьте в редакторе: ${issues.slice(0, 3).join('; ')}`);
       if (existing) { applyCommand(existing, { type: 'end' }, Date.now()); changed(existing); }
       const s = newSession(meeting!, newCode(), token(), Date.now());
       s.joinBase = lanUrls(req)[0];
@@ -338,6 +361,13 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
       return send(res, 200, { rev: s.historyRev ?? 0, entries: historyFor(s, pid!) });
     }
 
+    case 'GET /live/:code/passage': {
+      // Основной библейский текст встречи — из копии встречи в сессии, не из редактора. Только для подключённых.
+      const s = getSession(p[1]);
+      pidByToken(s, url.searchParams.get('token')) ?? fail(403, 'Подключитесь к встрече заново');
+      return send(res, 200, { passage: passageOf(s.meeting) });
+    }
+
     case 'POST /live/:code/answer': {
       const s = getSession(p[1]);
       const body = await json(req);
@@ -365,6 +395,29 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
   fail(404, 'Не найдено');
 }
 
+/* ---------- Загрузки ---------- */
+
+const UPLOAD_EXT = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.mp4', '.webm', '.mov', '.mp3', '.m4a', '.ogg', '.wav', '.vtt']);
+const startsWith = (b: Buffer, sig: string, at = 0) => b.subarray(at, at + sig.length).toString('latin1') === sig;
+/**
+ * Содержимое должно соответствовать расширению: картинка — по сигнатуре формата, субтитры — WebVTT-текст.
+ * Тип при отдаче берётся из расширения (nosniff), поэтому HTML под видом .png браузер не отрисует как страницу.
+ */
+function uploadProblem(ext: string, b: Buffer): string | null {
+  if (!b.length) return 'Пустой файл';
+  const image: Record<string, boolean> = {
+    '.png': startsWith(b, '\x89PNG'), '.jpg': b[0] === 0xff && b[1] === 0xd8, '.jpeg': b[0] === 0xff && b[1] === 0xd8,
+    '.gif': startsWith(b, 'GIF8'), '.webp': startsWith(b, 'RIFF') && startsWith(b, 'WEBP', 8),
+  };
+  if (ext in image) return image[ext] ? null : 'Содержимое файла не похоже на изображение этого формата';
+  if (ext === '.vtt') {
+    const text = b.toString('utf8').replace(/^\uFEFF/, '');
+    if (!/^WEBVTT(?:[ \t][^\n]*)?\r?\n/.test(text + '\n')) return 'Субтитры должны быть в формате WebVTT: файл начинается со строки WEBVTT';
+    if (/<\s*(script|iframe|object|embed)/i.test(text)) return 'Субтитры не должны содержать HTML-код';
+  }
+  return null;
+}
+
 /* ---------- Статика ---------- */
 
 const MIME: Record<string, string> = {
@@ -372,11 +425,29 @@ const MIME: Record<string, string> = {
   '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif',
   '.woff2': 'font/woff2', '.woff': 'font/woff', '.mp4': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime',
   '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.ogg': 'audio/ogg', '.wav': 'audio/wav', '.json': 'application/json',
+  '.vtt': 'text/vtt; charset=utf-8',
 };
+/**
+ * Загруженные файлы — чужое содержимое. Даже если файл открыть напрямую (в т. ч. старый SVG, загруженный до запрета),
+ * песочница CSP без allow-scripts лишает его скриптов и origin приложения; картинки и медиа в <img>/<video> это не затрагивает.
+ */
+const UPLOAD_CSP = "sandbox; default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'";
 
-function serveFile(res: http.ServerResponse, file: string, cache: string) {
+function serveFile(req: http.IncomingMessage, res: http.ServerResponse, file: string, cache: string, extra: Record<string, string> = {}) {
   const type = MIME[path.extname(file).toLowerCase()] ?? 'application/octet-stream';
-  res.writeHead(200, { 'content-type': type, 'cache-control': cache, 'x-content-type-options': 'nosniff' });
+  const size = fs.statSync(file).size;
+  const headers = { 'content-type': type, 'cache-control': cache, 'x-content-type-options': 'nosniff', 'accept-ranges': 'bytes', ...extra };
+  // Диапазоны байтов: Safari воспроизводит и перематывает видео/аудио только с ответами 206.
+  const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range ?? '');
+  if (m && (m[1] || m[2])) {
+    let start = m[1] ? Number(m[1]) : Math.max(0, size - Number(m[2]));
+    let end = m[1] && m[2] ? Math.min(Number(m[2]), size - 1) : size - 1;
+    if (start >= size || start > end) { res.writeHead(416, { 'content-range': `bytes */${size}` }); return res.end(); }
+    res.writeHead(206, { ...headers, 'content-range': `bytes ${start}-${end}/${size}`, 'content-length': String(end - start + 1) });
+    return req.method === 'HEAD' ? res.end() : fs.createReadStream(file, { start, end }).pipe(res);
+  }
+  res.writeHead(200, { ...headers, 'content-length': String(size) });
+  if (req.method === 'HEAD') return res.end();
   fs.createReadStream(file).pipe(res);
 }
 
@@ -384,13 +455,13 @@ function staticFiles(req: http.IncomingMessage, res: http.ServerResponse, url: U
   const rel = decodeURIComponent(url.pathname);
   if (rel.startsWith('/uploads/')) {
     const f = path.join(store.UPLOADS, path.basename(rel));
-    return fs.existsSync(f) ? serveFile(res, f, 'public, max-age=86400') : send(res, 404, 'Не найдено');
+    return fs.existsSync(f) && fs.statSync(f).isFile() ? serveFile(req, res, f, 'public, max-age=86400', { 'content-security-policy': UPLOAD_CSP }) : send(res, 404, 'Не найдено');
   }
   if (!PROD && !fs.existsSync(DIST)) return send(res, 404, 'Клиент не собран. В режиме разработки откройте адрес Vite (порт 5173) или выполните npm run build.');
   const f = path.join(DIST, path.normalize(rel).replace(/^(\.\.[/\\])+/, ''));
   if (f.startsWith(DIST) && fs.existsSync(f) && fs.statSync(f).isFile())
-    return serveFile(res, f, rel.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache');
-  if (req.method === 'GET') return serveFile(res, path.join(DIST, 'index.html'), 'no-cache');
+    return serveFile(req, res, f, rel.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache');
+  if (req.method === 'GET' || req.method === 'HEAD') return serveFile(req, res, path.join(DIST, 'index.html'), 'no-cache');
   send(res, 404, 'Не найдено');
 }
 

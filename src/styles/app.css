@@ -18,7 +18,7 @@
   --fg: #ecebe6;
   --fg-2: #b2b1ab;
   --fg-3: #7c7d83;
-  --fg-4: #57585e;
+  --fg-4: #6b6c72; /* только значки и метки-не-текст (≥3:1); было #57585e (2.7:1). Смысловой текст — не светлее --fg-3 */
   /* Акценты */
   --accent: #ff6a3d;
   --accent-hover: #ff7d55;
@@ -115,7 +115,7 @@ a.btn { text-decoration: none; }
 .input:focus, .textarea:focus, .select:focus { outline: none; border-color: var(--accent); background: var(--bg); }
 .textarea { resize: vertical; min-height: 72px; line-height: 1.55; }
 .select { appearance: none; padding-right: 28px; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%237c7d83' stroke-width='2'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 9px center; }
-.input::placeholder, .textarea::placeholder { color: var(--fg-4); }
+.input::placeholder, .textarea::placeholder { color: var(--fg-3); }
 .check { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; font-size: var(--t-md); color: var(--fg-2); }
 .check input { accent-color: var(--accent); width: 15px; height: 15px; }
 
@@ -226,3 +226,64 @@ dialog.dialog::backdrop { background: rgb(0 0 0 / 0.55); animation: fade-in 200m
 .prose p + p { margin-top: 0.75em; }
 .scripture-text { font-family: var(--font-serif); font-size: 17px; line-height: 1.7; }
 .scripture-text sup { font: 600 10px var(--font-mono); color: var(--accent); margin-right: 3px; vertical-align: 5px; }
+
+/* ---------- Общие состояния, доступность, адаптивная верхняя панель ---------- */
+.skip-link { position: absolute; left: 8px; top: -60px; z-index: 200; padding: 10px 14px; border-radius: var(--r-2); background: var(--fg); color: var(--bg); font-weight: 600; text-decoration: none; }
+.skip-link:focus { top: 8px; }
+.topbar-actions { display: flex; align-items: center; gap: var(--s-2); min-width: 0; }
+.tb-narrow { display: none; }
+.page-state { min-height: 60vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s-3); padding: var(--s-6) var(--s-4); text-align: center; color: var(--fg-2); }
+.page-state h1 { font-family: var(--font-serif); font-weight: 500; font-size: var(--t-2xl); color: var(--fg); }
+.page-state p { max-width: 46ch; }
+.page-spinner { width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--line-2); border-top-color: var(--fg-2); animation: spin 0.9s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.dialog-title { font-size: var(--t-xl); font-weight: 600; }
+.form-error { color: #ff8b7a; font-size: var(--t-md); }
+.import-text { min-height: 260px; font: 12.5px/1.5 var(--font-mono); }
+.import-file { display: flex; align-items: center; gap: var(--s-3); flex-wrap: wrap; }
+.lib-filters { display: flex; gap: var(--s-2); flex-wrap: wrap; }
+.lib-filters-toggle { display: none; }
+@media (max-width: 600px) {
+  .lib-filters-toggle { display: inline-flex; }
+  .lib-filters { display: none; flex-basis: 100%; }
+  .lib-filters.open { display: flex; }
+}
+@media (max-width: 720px) {
+  /* Две строки: бренд, название и выход; ниже — действия. Ничего не уезжает за край. */
+  .topbar { flex-wrap: wrap; height: auto; min-height: 52px; padding-top: 6px; padding-bottom: 6px; row-gap: 6px; }
+  .topbar-title { flex: 1 1 0; }
+  .topbar > .grow { display: none; }
+  .topbar-actions { order: 10; flex: 1 0 100%; justify-content: flex-end; flex-wrap: wrap; }
+  .topbar:not(:has(.topbar-title)) .topbar-actions { order: 0; flex: 1 1 auto; }
+  .dialog-actions { flex-wrap: wrap; }
+  .import-file .btn { width: 100%; justify-content: center; }
+}
+@media (max-width: 1024px) {
+  /* Второстепенные действия уходят в «Ещё» раньше, чем панель переполнится */
+  .tb-wide { display: none; }
+  .tb-narrow { display: inline-flex; }
+}
+@media (max-width: 720px) { .tb-wide-inline { display: none; } }
+@media (pointer: coarse) {
+  /* Удобные цели на сенсорных экранах (44px — рекомендация Apple HIG; не уровень AA WCAG) */
+  .btn, .btn-sm, .input, .select, .menu button, .menu a { min-height: 44px; }
+  .btn-icon { min-width: 44px; }
+  .seg button { min-height: 40px; }
+}
+@media (max-width: 400px) {
+  /* Карточка встречи: главное действие — на всю ширину, значки — второй строкой, ничего не обрезается */
+  .mcard-actions { flex-wrap: wrap; row-gap: 6px; }
+  .mcard-actions .btn-primary { flex: 1 1 100%; justify-content: center; }
+}
+
+/* Уменьшение движения: декоративные циклы и всплытия интерфейса отключены. Логика раскрытия от CSS не зависит.
+   Блок стоит в конце файла: при равной специфичности он должен идти после базовых правил .menu/dialog/.toast. */
+@media (prefers-reduced-motion: reduce) {
+  .dot-live { animation: none; }
+  .menu, dialog.dialog[open], dialog.dialog::backdrop, .toast { animation: none; transition: none; }
+  .btn { transition: none; }
+  .btn:active { transform: none; }
+  /* Загрузка остаётся заметной без вращения: мягкая пульсация прозрачности вместо поворота. */
+  .page-spinner { animation: spin-calm 1.6s ease-in-out infinite; border-top-color: var(--line-2); }
+}
+@keyframes spin-calm { 50% { opacity: 0.4; } }

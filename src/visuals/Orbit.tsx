@@ -1,6 +1,6 @@
 // Схема «центр жизни»: что стоит в центре, а что вращается вокруг. Шаг 0 — вариант 1, шаг 1 — вариант 2, шаг 2 — оба рядом.
 // Ведущий может поставить в центр любой элемент (Controls).
-import type { VisualCtx, VisualDef } from './types.ts';
+import type { PhoneCtx, VisualCtx, VisualDef } from './types.ts';
 
 const R = 280, CR = 112, SR = 74; // спутник вмещает подпись 28 px («Христос») без выхода за круг
 
@@ -37,7 +37,7 @@ function Diagram({ props, center }: { props: any; center: string }) {
   );
 }
 
-function Screen({ props, step, state }: VisualCtx) {
+function Screen({ props, step }: VisualCtx) {
   const v = props.variants ?? [];
   const self = props.self ?? 'Я', christ = props.christ ?? 'Христос';
   if (step >= 2) {
@@ -54,7 +54,7 @@ function Screen({ props, step, state }: VisualCtx) {
       </div>
     );
   }
-  const center = (state.center as string) ?? (step === 1 ? christ : self);
+  const center = (props.center as string | undefined) ?? (step === 1 ? christ : self);
   const variant = center === self ? v[0] : center === christ ? v[1] : null;
   return (
     <div className="vis vis-orbit">
@@ -80,10 +80,49 @@ function Controls({ props, state, send }: { props: any; state: Record<string, un
   );
 }
 
+/** Один вариант на телефоне: подпись крупным текстом и перестроенная схема с подписями обычным HTML (16 px и крупнее). */
+function PhoneVariant({ props, center, variant }: { props: any; center: string; variant?: { label?: string; caption?: string } }) {
+  const { nodes, christ } = layout(props, center);
+  const self = props.self ?? 'Я';
+  const other = center === self ? christ : center === christ ? self : null;
+  const sats = [...(other ? [other] : []), ...nodes.filter((n) => n !== center && n !== other)];
+  return (
+    <section className="phv-orbit-card">
+      {variant?.label && <span className="ph-kicker">{variant.label}</span>}
+      {variant?.caption && <p className="phv-cap">{variant.caption}</p>}
+      <div className="phv-orbit" aria-hidden>
+        <span className="phv-ring-label">{props.ring ?? 'моя жизнь'}</span>
+        <span className={`phv-node center ${center === christ ? 'is-christ' : ''}`}>{center}</span>
+        {sats.map((n, i) => {
+          const a = -Math.PI / 2 + (i * 2 * Math.PI) / sats.length;
+          return <span key={n} className={`phv-node ${n === christ ? 'is-christ' : ''}`} style={{ left: `${50 + 38 * Math.cos(a)}%`, top: `${50 + 38 * Math.sin(a)}%` }}>{n}</span>;
+        })}
+      </div>
+      <p className="sr-only">В центре — {center}. Вокруг: {sats.join(', ')}.</p>
+    </section>
+  );
+}
+
+/**
+ * Как на экране: шаг 0 — вариант 1, шаг 1 — вариант 2, шаг 2 — оба один под другим;
+ * если ведущий поставил в центр свой элемент — именно эта схема. props — только раскрытое (revealVisual).
+ */
+function Phone({ props, step }: PhoneCtx) {
+  const v = props.variants ?? [];
+  const self = props.self ?? 'Я', christ = props.christ ?? 'Христос';
+  if (step < 2 && props.center) {
+    const i = props.center === self ? 0 : props.center === christ ? 1 : -1;
+    return <div className="phv-orbit-list"><PhoneVariant props={props} center={props.center} variant={v[i] ?? undefined} /></div>;
+  }
+  const shown = step >= 2 ? [0, 1] : [Math.min(step, 1)];
+  return <div className="phv-orbit-list">{shown.map((i) => <PhoneVariant key={i} props={props} center={i === 0 ? self : christ} variant={v[i] ?? undefined} />)}</div>;
+}
+
 export const orbit: VisualDef = {
   label: 'Схема: что в центре жизни',
   description: 'Кольцо «моя жизнь» с центром и элементами вокруг. Шаги: вариант 1 → вариант 2 → оба рядом. Ведущий может поставить в центр любой элемент.',
   example: { steps: 2, self: 'Я', christ: 'Христос', ring: 'моя жизнь', items: ['Учёба', 'Друзья', 'Семья'], variants: [{ label: 'Вариант №1', caption: '…' }, { label: 'Вариант №2', caption: '…' }] },
   Screen,
+  Phone,
   Controls,
 };

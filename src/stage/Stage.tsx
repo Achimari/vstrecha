@@ -8,6 +8,7 @@ import { optionLabels } from '../../shared/activities.ts';
 import { Results, plural } from '../activities/Results.tsx';
 import { VISUALS } from '../visuals/index.ts';
 import { useFit, fitText, W, H } from './fit.ts';
+import { Boundary } from '../ui/kit.tsx';
 
 const FONTS: Record<Theme['display'], string> = {
   literata: "'Literata Variable', Georgia, serif",
@@ -333,7 +334,7 @@ function MediaSlide({ block, step }: { block: Block; step: number }) {
   return (
     <div className={`slide media media-${m.kind}`}>
       {m.kind === 'image' && <img src={m.url} alt={m.alt ?? ''} />}
-      {m.kind === 'video' && <video ref={ref} src={m.url} playsInline preload="auto" />}
+      {m.kind === 'video' && <video ref={ref} src={m.url} playsInline preload="auto" aria-label={m.alt || block.heading || 'Видео'}>{m.track && <track kind="captions" src={m.track} srcLang="ru" label="Русские субтитры" default />}</video>}
       {m.kind === 'audio' && <><h2 className="gen-heading">{block.heading}</h2><audio ref={ref} src={m.url} preload="auto" /><div className={`audio-wave ${step >= 1 ? 'on' : ''}`}>{Array.from({ length: 28 }, (_, i) => <i key={i} style={{ animationDelay: `${(i % 7) * 90}ms` }} />)}</div></>}
       {m.caption && <span className="media-caption">{m.caption}</span>}
     </div>
@@ -350,7 +351,9 @@ function VisualSlide({ view, block }: { view: ScreenView; block: Block }) {
   return (
     <div className={`slide visual ${rail ? 'with-rail' : ''}`}>
       <div className="visual-area">
-        <def.Screen block={block} props={block.visual!.props} step={view.stage.step} state={view.stage.visual} run={run} meta={view.meta} />
+        <Boundary resetKey={`${block.id}:${view.stage.step}`} fallback={<div className="slide generic"><h2 className="gen-heading">{block.heading ?? 'Схема'}</h2><p className="gen-text">Схему не удалось показать.</p></div>}>
+          <def.Screen block={block} props={block.visual!.props} step={view.stage.step} state={view.stage.visual} run={run} meta={view.meta} />
+        </Boundary>
       </div>
       {rail && (
         <aside className="rail">

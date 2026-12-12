@@ -2,30 +2,57 @@
 // Всё состояние встречи живёт на сервере; здесь только локальный курсор и отправка команд.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, useLive, storage } from '../lib/api.ts';
-import { Link, navigate } from '../lib/router.tsx';
+import { Link, navigate, useTitle } from '../lib/router.tsx';
 import { allBlocks, onScreen, onPhones, ONE_ITEM_TYPES, BLOCK_LABELS, type Block, type Meeting } from '../../shared/schema.ts';
-import { toScreen, elapsed, stepCount, plan, PHASE_LABELS, type Command, type SessionState, type Run } from '../../shared/session.ts';
+import { toScreen, elapsed, stepCount, plan, passageOf, PHASE_LABELS, type Command, type SessionState, type Run } from '../../shared/session.ts';
 import { MODERATED, NO_SUBMIT, nodeOf, type Results as R } from '../../shared/activities.ts';
 import { Stage } from '../stage/Stage.tsx';
 import { Results } from '../activities/Results.tsx';
 import { VISUALS } from '../visuals/index.ts';
-import { BlockContent, BlockMeta, FocusContent, MeetingHeader, type QuestionPick } from './conspect.tsx';
+import { visualIssues } from '../../shared/visuals.ts';
+import { BlockContent, BlockMeta, FocusContent, MeetingHeader, PassageRef, type QuestionPick } from './conspect.tsx';
+import { Reader } from '../ui/Reader.tsx';
 import { Icon } from '../ui/icons.tsx';
-import { Menu, Dialog, confirmDialog, toastError, useNow, fmtTime } from '../ui/kit.tsx';
+import { Menu, Dialog, PageState, confirmDialog, toastError, useNow, fmtTime } from '../ui/kit.tsx';
 
 type LeaderState = Omit<SessionState, 'meeting' | 'participants'> & {
-  results: Record<string, R[]>; nicks: Record<string, string | null>; online: number; join: { code: string; url: string }; now: number;
+  results: Record<string, R[]>; online: number; join: { code: string; url: string }; now: number;
 };
 
 export function Leader({ code }: { code: string }) {
   const [init, setInit] = useState<{ meeting: Meeting; screenKey: string; state: LeaderState; urls: string[] } | null>(null);
-  const [err, setErr] = useState('');
-  useEffect(() => { api(`/live/${code}`).then(setInit).catch((e) => setErr(e.message)); }, [code]);
-  const { data, conn } = useLive<LeaderState>(init ? `/api/live/${code}/stream?role=leader` : null);
-  if (err) return <div className="center-screen"><div className="stack" style={{ alignItems: 'center' }}><p>{err}</p><Link to="/" className="btn">В библиотеку</Link></div></div>;
-  if (!init) return null;
-  return <Workspace code={code} meeting={init.meeting} screenKey={init.screenKey} urls={init.urls} state={data ?? init.state} conn={conn} />;
+  const [err, setErr] = useState<unknown>(null);
+  const load = () => { setErr(null); api(`/live/${code}`).then(setInit).catch(setErr); };
+  useEffect(load, [code]);
+  const { data, conn, error, status, retry } = useLive<LeaderState>(init ? `/api/live/${code}/stream?role=leader` : null, leaderProbe(code));
+  useTitle(init ? `Ведение: ${init.meeting.title}` : 'Ведение встречи');
+  if (!init) return <main id="main" tabIndex={-1} className="page"><PageState error={err} onRetry={load} what="встречу" /></main>;
+  return (
+    <>
+      {error && (
+        // Окончательный отказ: вход истёк или сессию удалили. Повторы остановлены, управление экраном недоступно.
+        <div className="ed-alert ws-terminal" role="alert">
+          <div className="grow"><b>{status === 401 ? 'Вход ведущего истёк.' : 'Сессия недоступна.'}</b> {error}. Показано последнее известное состояние, команды не отправляются.</div>
+          <div className="row wrap">
+            {status === 401 && <a className="btn btn-sm btn-primary" href={`/login?next=${encodeURIComponent(location.pathname)}`}>Войти снова</a>}
+            <button className="btn btn-sm" onClick={retry}>Проверить снова</button>
+            <Link to="/" className="btn btn-sm btn-ghost">В библиотеку</Link>
+          </div>
+        </div>
+      )}
+      <Workspace code={code} meeting={init.meeting} screenKey={init.screenKey} urls={init.urls} state={data ?? init.state} conn={error ? 'lost' : conn} retry={retry} />
+    </>
+  );
 }
+
+/** Почему оборвался поток ведущего: истёк вход (401) или сессия удалена (404) — окончательно; иначе — временный сбой. */
+const leaderProbe = (code: string) => async () => {
+  const me = await api<{ leader: boolean }>('/me');
+  if (!me.leader) return { status: 401, message: 'Войдите снова, чтобы продолжить вести встречу' };
+  const r = await fetch(`/api/live/${encodeURIComponent(code)}/info`);
+  if (r.status === 404) return { status: 404, message: 'Сессия с этим кодом удалена' };
+  return null;
+};
 
 type Mode = 'focus' | 'full';
 const MODE_KEY = 'vs:leader-mode';
@@ -35,7 +62,7 @@ type Size = 's' | 'm' | 'l';
 const SIZE_KEY = 'vs:leader-size';
 const SIZES: [Size, string][] = [['s', 'Мелкий текст'], ['m', 'Обычный текст'], ['l', 'Крупный текст']];
 
-function Workspace({ code, meeting, screenKey, urls, state, conn }: { code: string; meeting: Meeting; screenKey: string; urls: string[]; state: LeaderState; conn: string }) {
+function Workspace({ code, meeting, screenKey, urls, state, conn, retry }: { code: string; meeting: Meeting; screenKey: string; urls: string[]; state: LeaderState; conn: string; retry: () => void }) {
   const blocks = useMemo(() => allBlocks(meeting), [meeting]);
   const secOf = useMemo(() => new Map(meeting.sections.flatMap((s) => s.blocks.map((b) => [b.id, s.id] as const))), [meeting]);
   const [cursor, setCursorLocal] = useState<string>(state.cursor ?? blocks[0]?.id);
@@ -48,6 +75,11 @@ function Workspace({ code, meeting, screenKey, urls, state, conn }: { code: stri
   const [size, setSizeState] = useState<Size>(() => storage.get<Size>(SIZE_KEY, 'm'));
   const setSize = (v: Size) => { setSizeState(v); storage.set(SIZE_KEY, v); };
   const [about, setAbout] = useState(false);
+  // На узком экране конспект и пульт — две вкладки; «Дальше» и этап активности — всегда в нижней панели.
+  const [pane, setPane] = useState<'notes' | 'controls'>('notes');
+  // Читалка основного текста — из копии встречи в сессии; только локально, на экран ничего не уходит.
+  const [reading, setReading] = useState(false);
+  const passage = useMemo(() => ({ status: 'ready' as const, passage: passageOf(meeting) }), [meeting]);
   const [navOpen, setNavOpen] = useState(false);
   // Секции содержания: открыта секция выбранного блока; явный выбор ведущего (открыть/закрыть) запоминается.
   const [toggled, setToggled] = useState<Record<string, boolean>>({});
@@ -59,8 +91,12 @@ function Workspace({ code, meeting, screenKey, urls, state, conn }: { code: stri
   const now = useNow(1000);
 
   const send = useCallback(async (cmd: Command) => {
-    try { await api(`/live/${code}/cmd`, { body: cmd }); } catch (e) { toastError(e); }
-  }, [code]);
+    try { await api(`/live/${code}/cmd`, { body: cmd }); } catch (e) {
+      toastError(e);
+      // Вход истёк или сессию удалили: переподключение потока выяснит причину и покажет понятное состояние.
+      if ((e as { status?: number }).status === 401 || (e as { status?: number }).status === 404) retry();
+    }
+  }, [code, retry]);
 
   const setCursor = useCallback((id: string) => {
     setCursorLocal(id);
@@ -111,7 +147,12 @@ function Workspace({ code, meeting, screenKey, urls, state, conn }: { code: stri
   const keyRef = useRef<(e: KeyboardEvent) => void>(() => {});
   keyRef.current = (e: KeyboardEvent) => {
     const t = e.target as HTMLElement;
-    if (e.metaKey || e.ctrlKey || e.altKey || /INPUT|TEXTAREA|SELECT/.test(t.tagName) || t.isContentEditable) return;
+    // Событие уже обработано (меню, поле, компонент) — не превращать его в команду экрана.
+    if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || /INPUT|TEXTAREA|SELECT/.test(t.tagName) || t.isContentEditable) return;
+    // Открытая читалка, содержание, диалог или меню действий — горячие клавиши не управляют экраном.
+    // Исключение — Enter на выбранном пункте содержания в выдвижной панели: как и в боковой, показывает блок.
+    const tocEnter = e.key === 'Enter' && !!t.closest('dialog.drawer') && t.classList.contains('toc-item') && t.dataset.id === cursor;
+    if (reading || (t.closest('dialog, [role="menu"]') && !tocEnter) || document.querySelector('.menu[role="menu"]')) return;
     const k = e.key;
     // Enter/Пробел на кнопке, выбранной с клавиатуры (Tab), нажимают саму кнопку: выбор пункта не должен менять экран.
     // Исключение — выбранный пункт содержания: Enter на нём показывает блок, как и раньше.
@@ -167,7 +208,7 @@ function Workspace({ code, meeting, screenKey, urls, state, conn }: { code: stri
         <Link to="/" className="btn btn-ghost btn-icon" aria-label="В библиотеку"><Icon name="left" /></Link>
         <button className="btn btn-ghost ws-nav-btn" aria-haspopup="dialog" aria-expanded={navOpen} onClick={() => setNavOpen(true)}><Icon name="layers" size={15} />Содержание</button>
         <div className="ws-title">
-          <b>{meeting.title}</b>
+          <h1>{meeting.title}</h1>
           <span className="muted">{meeting.ref}</span>
         </div>
         <StatusPill status={state.status} conn={conn} />
@@ -200,14 +241,18 @@ function Workspace({ code, meeting, screenKey, urls, state, conn }: { code: stri
       </header>
 
       {ended && <div className="ws-banner">Встреча завершена. Результаты сохранены — их можно просмотреть или удалить. <Link to="/" className="btn btn-sm">В библиотеку</Link></div>}
-      {conn === 'lost' && <div className="ws-banner warn">Связь с сервером потеряна — переподключаемся…</div>}
+      {conn === 'lost' && <div className="ws-banner warn" role="status">Связь с сервером потеряна — переподключаемся… Данные на экране могут быть устаревшими. <button className="btn btn-sm" onClick={retry}>Повторить</button></div>}
 
-      <div className="ws-body">
+      <div className="ws-panes" role="group" aria-label="Что показать">
+        <button aria-pressed={pane === 'notes'} onClick={() => setPane('notes')}>Конспект</button>
+        <button aria-pressed={pane === 'controls'} onClick={() => setPane('controls')}>Экран и ответы{ctxBlock && state.runs[ctxBlock.id]?.phase === 'open' && <span className="dot dot-live" aria-label="идёт приём" />}</button>
+      </div>
+      <div className={`ws-body pane-${pane}`}>
         <nav className="ws-left" aria-label="Содержание встречи">{agenda(setCursor)}</nav>
 
-        <main className={`ws-center mode-${mode} size-${size}`} ref={centerRef}>
+        <main className={`ws-center mode-${mode} size-${size}`} ref={centerRef} id="main" tabIndex={-1}>
           <div className="fx-top">
-            <span className="blk-ref">{meeting.ref}</span>
+            <PassageRef m={meeting} onRead={() => setReading(true)} />
             <span className="muted small">{meeting.durationMin} мин</span>
             <button className="btn btn-sm btn-ghost" aria-expanded={about} onClick={() => setAbout((a) => !a)}><Icon name={about ? 'up' : 'down'} size={13} />О встрече</button>
             <div className="grow" />
@@ -225,7 +270,7 @@ function Workspace({ code, meeting, screenKey, urls, state, conn }: { code: stri
               q={cur.items?.length && ONE_ITEM_TYPES.includes(cur.type) ? { sel: selQ(cur), setSel: (i) => setQSel((q) => ({ ...q, [cur.id]: i })), live: liveItem(cur), show: (i) => { setQSel((q) => ({ ...q, [cur.id]: i })); send({ type: 'show', blockId: cur.id, item: i }); } } : undefined} />
           ) : (
             <>
-              <MeetingHeader m={meeting} />
+              <MeetingHeader m={meeting} level={2} />
               {meeting.sections.map((s, si) => (
                 <section key={s.id} className="cs-sec">
                   <h2 className="cs-sec-title"><span className="mono">{String(si + 1).padStart(2, '0')}</span>{s.title}{s.ref && <em>{s.ref}</em>}</h2>
@@ -247,7 +292,8 @@ function Workspace({ code, meeting, screenKey, urls, state, conn }: { code: stri
                 : stageBlock && stageBlock.id !== cur?.id ? <button className="tag tag-accent pv-goto" onClick={() => setCursor(stageBlock.id)} title="Перейти к блоку на экране">{stageLabel(state, stageBlock)}<Icon name="right" size={11} /></button>
                 : <span className={`tag ${stageBlock ? 'tag-accent' : ''}`}>{stageLabel(state, stageBlock)}</span>}
             </div>
-            <div className="pv-frame" onClick={openScreen} title="Открыть презентацию"><Stage view={screenView} /></div>
+            <div className="pv-frame" role="button" tabIndex={0} aria-label="Открыть окно презентации" onClick={openScreen} title="Открыть презентацию"
+              onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); openScreen(); } }}><Stage view={screenView} /></div>
             <div className="pv-controls">
               <button className="btn btn-sm" onClick={() => send({ type: 'stage', kind: 'cover' })} title="Обложка (C)">Обложка</button>
               {state.phones && <button className="btn btn-sm" onClick={() => send({ type: 'stage', kind: 'join' })} title="QR-код (Q)"><Icon name="qr" size={13} />QR</button>}
@@ -256,7 +302,7 @@ function Workspace({ code, meeting, screenKey, urls, state, conn }: { code: stri
             </div>
             {stageBlock && <StepControls b={stageBlock} state={state} send={send} />}
             <NextControl state={state} meeting={meeting} send={send} />
-            {stageBlock?.visual && VISUALS[stageBlock.visual.key]?.Controls && (() => {
+            {stageBlock?.visual && VISUALS[stageBlock.visual.key]?.Controls && !visualIssues(stageBlock.visual).length && (() => {
               const C = VISUALS[stageBlock.visual!.key].Controls!;
               return <C props={stageBlock.visual!.props} state={state.stage.visual} send={(patch) => send({ type: 'visual', patch })} />;
             })()}
@@ -292,11 +338,18 @@ function Workspace({ code, meeting, screenKey, urls, state, conn }: { code: stri
           )}
         </aside>
       </div>
+      {!ended && (
+        <div className="ws-mobilebar">
+          <span className="ws-mobilebar-now"><span className="muted">На экране:</span> {state.blackout ? 'затемнён' : stageLabel(state, stageBlock)}</span>
+          <NextControl state={state} meeting={meeting} send={send} />
+        </div>
+      )}
       <Dialog open={navOpen} onClose={() => setNavOpen(false)} className="drawer" label="Содержание встречи">
         <div className="drawer-head"><b>Содержание</b><button className="btn btn-ghost btn-icon" onClick={() => setNavOpen(false)} aria-label="Закрыть содержание"><Icon name="x" /></button></div>
         <nav className="drawer-body" aria-label="Содержание встречи">{agenda((id) => { setCursor(id); setNavOpen(false); })}</nav>
       </Dialog>
       <ShortcutsDialog open={help} onClose={() => setHelp(false)} />
+      <Reader open={reading} onClose={() => setReading(false)} state={passage} variant="workspace" fallbackRef={meeting.ref} />
     </div>
   );
 }
@@ -423,7 +476,7 @@ function TimeBudget({ time, plan }: { time: number; plan: number }) {
 function StatusPill({ status, conn }: { status: SessionState['status']; conn: string }) {
   const map = { ready: ['Не начата', ''], running: ['Идёт', 'tag-ok'], paused: ['Пауза', 'tag-warn'], ended: ['Завершена', ''] } as const;
   const [label, cls] = map[status];
-  return <span className={`tag ${cls}`}>{status === 'running' && <span className="dot" />}{label}{conn !== 'live' && ' · нет связи'}</span>;
+  return <span className={`tag ${cls}`}>{status === 'running' && conn === 'live' && <span className="dot" />}{label}{conn === 'connecting' ? ' · подключаемся' : conn !== 'live' ? ' · нет связи' : ''}</span>;
 }
 
 /* ---------- Блок конспекта ---------- */
@@ -503,6 +556,15 @@ function NextControl({ state, meeting, send }: { state: LeaderState; meeting: Me
 function ActivityPanel({ b, run, results, state, send }: { b: Block; run?: Run; results?: R[]; state: LeaderState; send: (c: Command) => void }) {
   const a = b.activity!;
   const act = (action: Extract<Command, { type: 'activity' }>['action'], node?: string) => send({ type: 'activity', blockId: b.id, action, node, round: run?.round });
+  // Сброс и перезапуск удаляют собранные ответы безвозвратно — при наличии ответов только после подтверждения.
+  const wipe = async (action: 'reset-round' | 'restart') => {
+    const n = action === 'reset-round' ? run?.rounds[run.round]?.responses.length ?? 0 : run?.rounds.reduce((k, r) => k + r.responses.length, 0) ?? 0;
+    if (n && !(await confirmDialog(
+      action === 'reset-round' ? 'Сбросить ответы раунда?' : 'Перезапустить активность?',
+      `${action === 'reset-round' ? 'Ответы этого раунда' : 'Ответы всех раундов'} (${n}) будут удалены без возможности вернуть${action === 'restart' ? ', активность начнётся с подготовки' : ''}.`,
+      action === 'reset-round' ? 'Сбросить ответы' : 'Перезапустить'))) return;
+    act(action);
+  };
   const phase = run?.phase ?? 'ready';
   const onStage = state.stage.kind === 'block' && state.stage.blockId === b.id;
   if (NO_SUBMIT.has(a.kind)) {
@@ -528,8 +590,8 @@ function ActivityPanel({ b, run, results, state, send }: { b: Block; run?: Run; 
         <Menu trigger={(open) => <button className="btn btn-sm btn-ghost btn-icon" onClick={open} aria-label="Действия активности"><Icon name="more" /></button>}>
           {(close) => (
             <>
-              <button onClick={() => { close(); act('reset-round'); }}><Icon name="restart" />Сбросить ответы раунда</button>
-              <button onClick={() => { close(); act('restart'); }}><Icon name="restart" />Перезапустить активность</button>
+              <button onClick={() => { close(); wipe('reset-round'); }}><Icon name="restart" />Сбросить ответы раунда…</button>
+              <button onClick={() => { close(); wipe('restart'); }}><Icon name="restart" />Перезапустить активность…</button>
               {a.kind !== 'branch' && <button onClick={() => { close(); act('next-round'); }}><Icon name="layers" />Новый раунд</button>}
               <button onClick={() => { close(); send({ type: 'skip', blockId: b.id, on: true }); act('done'); }}><Icon name="skip" />Пропустить</button>
             </>
@@ -555,8 +617,8 @@ function ActivityPanel({ b, run, results, state, send }: { b: Block; run?: Run; 
           <button className="btn btn-ghost" onClick={() => act('open')}>Возобновить приём</button>
           <button className="btn btn-ghost" onClick={() => act('done')}>Завершить</button>
         </>}
-        {phase === 'done' && <button className="btn" onClick={() => act('restart')}><Icon name="restart" size={13} />Провести заново</button>}
-        {a.kind === 'agree' && (phase === 'open' || phase === 'results' || phase === 'closed') && count > 0 && <button className="btn btn-ghost" onClick={() => act('reset-round')}>Сбросить ответы</button>}
+        {phase === 'done' && <button className="btn" onClick={() => wipe('restart')}><Icon name="restart" size={13} />Провести заново</button>}
+        {a.kind === 'agree' && (phase === 'open' || phase === 'results' || phase === 'closed') && count > 0 && <button className="btn btn-ghost" onClick={() => wipe('reset-round')}>Сбросить ответы…</button>}
       </div>
       {phase !== 'ready' && res && res.total > 0 && (
         <div className="act-results">
@@ -612,7 +674,7 @@ function ShortcutsDialog({ open, onClose }: { open: boolean; onClose: () => void
   return (
     <Dialog open={open} onClose={onClose}>
       <div className="dialog-body">
-        <h3>Горячие клавиши</h3>
+        <h2 className="dialog-title">Горячие клавиши</h2>
         <table className="keys">{rows.map(([k, d]) => <tr key={k}><td><span className="kbd">{k}</span></td><td>{d}</td></tr>)}</table>
         <p className="muted small">Работают и в русской раскладке. В окне презентации: F — полноэкранный режим.</p>
       </div>

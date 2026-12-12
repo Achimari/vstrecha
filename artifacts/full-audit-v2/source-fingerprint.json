@@ -1,0 +1,11 @@
+{
+  "sha256": "91f7bfa8a40925d65d1d1a7c06136d13cae7eb35b70194290957130fdc0032e6",
+  "fileCount": 47,
+  "scope": [
+    "src",
+    "shared",
+    "server",
+    "tests",
+    "content"
+  ]
+}

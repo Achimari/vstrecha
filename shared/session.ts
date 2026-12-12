@@ -2,6 +2,7 @@
 // Сервер хранит SessionState как авторитетный источник; предпросмотр использует тот же редьюсер локально.
 import { z } from 'zod';
 import { allBlocks, onPhones, onScreen, ONE_ITEM_TYPES, PUNCHLINE_TYPES, type Block, type Meeting } from './schema.ts';
+import { revealVisual, visualSteps } from './visuals.ts';
 import { aggregate, MODERATED, NO_SUBMIT, nodeOf, perRound, publicActivity, validateAnswer, type ModStatus, type Resp, type Results } from './activities.ts';
 
 export type Phase = 'ready' | 'open' | 'closed' | 'results' | 'extra' | 'done';
@@ -326,13 +327,12 @@ function capture(s: SessionState, now: number) {
     shown = Math.max(s.stage.item ?? -1, pages[Math.min(s.stage.step, pages.length - 1)].at(-1)!) + 1;
     block = { ...block, verses: block.verses.slice(0, shown) };
   }
-  // Свойства схемы могут содержать ещё не раскрытые пояснения — в историю только после полного раскрытия.
-  if (block.visual && s.stage.step < stepCount(b)) block = { ...block, visual: { key: block.visual.key, props: {} } };
   const key = entryKey(s, b);
   const list = (s.history ??= []);
   const old = list.find((e) => e.key === key);
   if (old) {
-    if (shown < old.step || JSON.stringify(old.block) === JSON.stringify(block)) return; // шаг назад не прячет раскрытое
+    // Шаг назад не прячет раскрытое. Новый шаг записывается, даже если данные те же (у схемы шаг меняет вёрстку).
+    if (shown < old.step || (shown === old.step && JSON.stringify(old.block) === JSON.stringify(block))) return;
     old.block = block; old.step = shown;
   } else {
     const run = s.runs[b.id];
@@ -396,7 +396,7 @@ export function reveal(b: Block, step: number) {
   }
   if (b.media && b.media.kind !== 'image') return { steps: 1, items, text: true, concealed: false };
   if (b.type === 'scripture') return { steps: Math.max(0, versePages(b).length - 1), items, text: true, concealed: false };
-  if (b.visual) return { steps: Number(b.visual.props.steps ?? 0), items, text: true, concealed: false };
+  if (b.visual) return { steps: visualSteps(b.visual), items, text: true, concealed: false };
   if (ONE_ITEM_TYPES.includes(b.type)) return { steps: 0, items, text: true, concealed: false };
   const own = items ? items : b.compare ? 2 : 0;
   const gate = onAction ? 1 : 0;
@@ -408,10 +408,15 @@ export const stepCount = (b?: Block) => (b ? reveal(b, 0).steps : 0);
 
 export interface Join { code: string; url: string }
 
-/** Публичная проекция блока: без конспекта, без будущих пунктов, без скрытых подробностей. */
+/**
+ * Публичная проекция блока: без конспекта, без будущих пунктов, без скрытых подробностей.
+ * Визуальный компонент — только параметры, раскрытые на текущем шаге (revealVisual); повреждённый — без схемы.
+ * provenance Писания — честная пометка о переводе, публичная по назначению.
+ */
 export function publicBlock(b: Block, s: Pick<SessionState, 'stage' | 'runs'>, forPhones = false): Block {
   const run = s.runs[b.id];
-  const st = s.stage.blockId === b.id ? s.stage : { item: null, step: 0 };
+  const st = s.stage.blockId === b.id ? s.stage : { item: null, step: 0, visual: {} };
+  const vprops = b.visual ? revealVisual(b.visual, st.step, st.visual) : null;
   const r = reveal(b, st.step);
   const items = !b.items ? undefined
     : ONE_ITEM_TYPES.includes(b.type) ? (forPhones ? [] : st.item != null && b.items[st.item] != null ? [b.items[st.item]] : [])
@@ -421,8 +426,9 @@ export function publicBlock(b: Block, s: Pick<SessionState, 'stage' | 'runs'>, f
     id: b.id, type: b.type, visibility: b.visibility, title: '', body: '',
     heading: b.heading, text: hide || !r.text ? undefined : b.text, ref: b.ref,
     verses: hide ? undefined : b.verses, items: hide ? [] : items, compare: hide ? undefined : b.compare,
-    media: hide ? undefined : b.media, visual: b.visual, sources: undefined,
+    media: hide ? undefined : b.media, visual: b.visual && vprops ? { key: b.visual.key, props: vprops } : undefined, sources: undefined,
     activity: b.activity && publicActivity(b.activity, !!run?.extraShown, run?.rounds[run.round]?.node),
+    ...(b.type === 'scripture' && b.provenance && !hide ? { provenance: b.provenance } : {}),
   };
 }
 
@@ -450,7 +456,8 @@ function runView(b: Block, s: SessionState): RunView | null {
 
 export interface ScreenView {
   code: string; status: SessionState['status']; mode: SessionState['mode']; blackout: boolean; phones: boolean;
-  meta: { title: string; subtitle: string; ref: string; theme: Meeting['theme']; outline: Meeting['outline'] };
+  /** outline — только ссылки отрывков для шкалы главы; мысли отрывков раскрывает ведущий в своих блоках. */
+  meta: { title: string; subtitle: string; ref: string; theme: Meeting['theme']; outline: { ref: string }[] };
   stage: Stage; block: Block | null; run: RunView | null; section: ReturnType<typeof sectionOf>;
   online: number; join: Join; question: string | null; rev: number;
   itemInfo: { index: number; total: number } | null;
@@ -463,7 +470,7 @@ export function toScreen(s: SessionState, online: number, join: Join): ScreenVie
   const visible = b && onScreen(b.visibility) ? b : undefined;
   return {
     code: s.code, status: s.status, mode: s.mode, blackout: s.blackout, phones: s.phones,
-    meta: { title: s.meeting.title, subtitle: s.meeting.subtitle, ref: s.meeting.ref, theme: s.meeting.theme, outline: s.meeting.outline },
+    meta: { title: s.meeting.title, subtitle: s.meeting.subtitle, ref: s.meeting.ref, theme: s.meeting.theme, outline: s.meeting.outline.map((o) => ({ ref: o.ref })) },
     stage: s.stage, block: visible ? publicBlock(visible, s) : null, run: visible ? runView(visible, s) : null,
     section: sectionOf(s.meeting, b?.id), online, join, rev: s.rev,
     question: s.questions.find((q) => q.status === 'shown')?.text ?? null,
@@ -471,11 +478,100 @@ export function toScreen(s: SessionState, online: number, join: Join): ScreenVie
   };
 }
 
+/* ---------- Основной библейский текст встречи (читалка) ---------- */
+
+/** Отрывок можно читать с телефона в любой момент: Писание с текстом стихов, видимое участникам без действия ведущего. */
+export const readablePassage = (b?: Block): b is Block =>
+  !!b && b.type === 'scripture' && (b.visibility === 'both' || b.visibility === 'participants') && !!b.verses?.some((v) => v.text.trim());
+
+const normRef = (r: string) => r.toLowerCase().replace(/[\u2010-\u2015\u2212]/g, '-').replace(/\s+/g, ' ').trim();
+
+/**
+ * Блок основного текста. Явное поле meeting.mainPassage — только оно (скрытый или пустой блок не заменяется другим).
+ * Без поля (старые встречи) — первый блок Писания, ссылка которого совпадает с meeting.ref. Иначе — нет текста.
+ */
+export function mainPassageBlock(m: Meeting): Block | null {
+  if (m.mainPassage) { const b = findBlock(m, m.mainPassage); return readablePassage(b) ? b : null; }
+  if (!m.ref.trim()) return null;
+  return allBlocks(m).find((b) => readablePassage(b) && !!b.ref && normRef(b.ref) === normRef(m.ref)) ?? null;
+}
+
+export interface Passage { ref: string; verses: { n: string; text: string }[]; provenance?: string }
+/** Минимальная публичная проекция: ссылка, стихи и пометка о происхождении текста. Ничего больше из встречи. */
+export function passageOf(m: Meeting): Passage | null {
+  const b = mainPassageBlock(m);
+  if (!b) return null;
+  return { ref: b.ref || m.ref, verses: b.verses!.filter((v) => v.text.trim()).map(({ n, text }) => ({ n, text })), ...(b.provenance ? { provenance: b.provenance } : {}) };
+}
+
+/**
+ * Каких стихов нет в материалах: сравнение номеров с диапазоном ссылки («Книга 3:1–21»), включая первый и последний стих.
+ * Ничего не дописывает. Номера вида «12а» и «1–2» понимаются; прочие нестандартные, повторы и ссылки на несколько глав
+ * честно описываются в note, а пропуски считаются только там, где это однозначно.
+ */
+export function verseCoverage(ref: string, verses: { n: string }[]): { missing: string[]; notes: string[] } {
+  const have = new Map<number, number>();
+  const odd: string[] = [];
+  for (const v of verses) {
+    const m = /^(\d{1,3})[а-яa-z]?(?:\s*[-\u2010-\u2015]\s*(\d{1,3})[а-яa-z]?)?$/i.exec(v.n.trim());
+    const from = m ? Number(m[1]) : NaN, to = m?.[2] ? Number(m[2]) : from;
+    if (!m || to < from || to - from > 50) { odd.push(v.n.trim() || '(без номера)'); continue; }
+    for (let i = from; i <= to; i++) have.set(i, (have.get(i) ?? 0) + 1);
+  }
+  const notes: string[] = [];
+  if (odd.length) notes.push(`Нестандартная нумерация (${odd.slice(0, 5).join(', ')}) — эти стихи показаны как есть, пропуски вокруг них не проверялись.`);
+  const dup = [...have].filter(([, c]) => c > 1).map(([n]) => n);
+  if (dup.length) notes.push(`Номера стихов повторяются: ${dup.slice(0, 5).join(', ')}.`);
+  const multi = /\d+:\d+\s*[-\u2010-\u2015]\s*\d+:\d+/.test(ref) || (ref.match(/\d+:\d+/g)?.length ?? 0) > 1;
+  const one = multi ? null : /(\d+):(\d+)(?:\s*[-\u2010-\u2015]\s*(\d+))?\s*$/.exec(ref.trim());
+  const nums = [...have.keys()];
+  if (!nums.length) return { missing: [], notes };
+  let lo = Math.min(...nums), hi = Math.max(...nums);
+  if (one) { lo = Number(one[2]); hi = Number(one[3] ?? one[2]); }
+  else if (multi) notes.push('Ссылка охватывает несколько глав — нумерация не сверялась, пропуски не проверялись.');
+  else notes.push('Диапазон ссылки не распознан — проверены только пропуски внутри текста.');
+  const missing: string[] = [];
+  if (!multi && hi - lo <= 200) {
+    for (let i = lo; i <= hi; i++) {
+      if (have.has(i)) continue;
+      let j = i; while (j + 1 <= hi && !have.has(j + 1)) j++;
+      missing.push(i === j ? String(i) : `${i}–${j}`); i = j;
+    }
+  }
+  const outside = one ? nums.filter((n) => n < lo || n > hi) : [];
+  if (outside.length) notes.push(`Стихи ${outside.slice(0, 5).join(', ')} — вне диапазона ссылки ${ref}.`);
+  return { missing, notes };
+}
+
+/** Число отрывков главы для счётчика заголовков секций на телефоне — только количество, без самих мыслей. */
+export const outlineCount = (m: Meeting) => m.outline.filter((o) => /\d+:\d+/.test(o.ref)).length;
+
+/* ---------- Ведущий: ответы без связи с участниками ---------- */
+
+/**
+ * Ответы для ведущего: без идентификатора участника и времени. Внутри раунда — условная метка по порядку
+ * (нужна только для подсчёта ответивших); в другом раунде и другой активности метки начинаются заново,
+ * поэтому ответы одного человека нельзя связать между собой или с псевдонимом.
+ */
+export function leaderRuns(runs: Record<string, Run>): Record<string, Run> {
+  return Object.fromEntries(Object.entries(runs).map(([id, run]) => [id, {
+    ...run,
+    rounds: run.rounds.map((r) => {
+      const seen = new Map<string, string>();
+      const tag = (pid: string) => { if (!seen.has(pid)) seen.set(pid, `r${seen.size}`); return seen.get(pid)!; };
+      return { ...r, responses: r.responses.map((x) => ({ id: x.id, pid: tag(x.pid), at: 0, answer: x.answer, ...(x.status ? { status: x.status } : {}) })) };
+    }),
+  }]));
+}
+
 export interface ParticipantView {
   status: SessionState['status']; mode: SessionState['mode'];
-  meta: { title: string; ref: string; theme: Meeting['theme'] };
+  /** outlineCount — для счётчика «02 / 05»; passage — есть ли основной текст для читалки. */
+  meta: { title: string; ref: string; theme: Meeting['theme']; outlineCount: number; passage: boolean };
   block: Block | null; run: (RunView & { mine: any[]; prev: any | null; resultsOnPhones: boolean; accepting: boolean }) | null;
   nick?: string; rev: number;
+  /** Текущий шаг раскрытия на экране — для своей вёрстки визуала на телефоне (у блока и у записи «Сейчас на экране»). */
+  step: number;
   /** Ревизия истории (меняется только при новой или раскрытой записи) и ключ записи, которая сейчас на экране. */
   history: { rev: number; live: string | null };
 }
@@ -496,9 +592,9 @@ export function toParticipant(s: SessionState, pid: string): ParticipantView {
   }
   return {
     status: s.status, mode: s.mode,
-    meta: { title: s.meeting.title, ref: s.meeting.ref, theme: s.meeting.theme },
+    meta: { title: s.meeting.title, ref: s.meeting.ref, theme: s.meeting.theme, outlineCount: outlineCount(s.meeting), passage: !!mainPassageBlock(s.meeting) },
     block: visible ? publicBlock(visible, s, true) : null, run,
-    nick: s.participants[pid]?.nick, rev: s.rev,
+    nick: s.participants[pid]?.nick, rev: s.rev, step: s.stage.kind === 'block' ? s.stage.step : 0,
     history: { rev: s.historyRev ?? 0, live: liveKey(s) },
   };
 }

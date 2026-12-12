@@ -1,17 +1,20 @@
 // Предпросмотр презентации без живой сессии: те же редьюсер и проекция, что на сервере.
 import { useEffect, useMemo, useState } from 'react';
 import { api } from '../lib/api.ts';
-import { navigate } from '../lib/router.tsx';
+import { navigate, useTitle } from '../lib/router.tsx';
 import { allBlocks, onScreen, type Meeting } from '../../shared/schema.ts';
 import { applyCommand, newSession, toScreen, type SessionState } from '../../shared/session.ts';
 import { Stage } from '../stage/Stage.tsx';
 import { Icon } from '../ui/icons.tsx';
-import { toastError } from '../ui/kit.tsx';
+import { PageState } from '../ui/kit.tsx';
 
 export function Preview({ id }: { id: string }) {
   const [m, setM] = useState<Meeting | null>(null);
-  useEffect(() => { api<Meeting>(`/meetings/${id}`).then(setM).catch(toastError); }, [id]);
-  return m ? <Walk m={m} /> : null;
+  const [err, setErr] = useState<unknown>(null);
+  const load = () => { setErr(null); api<Meeting>(`/meetings/${id}`).then(setM).catch(setErr); };
+  useEffect(load, [id]);
+  useTitle(m ? `Предпросмотр: ${m.title}` : 'Предпросмотр');
+  return m ? <Walk m={m} /> : <main id="main" tabIndex={-1} className="page"><PageState error={err} onRetry={load} what="встречу" /></main>;
 }
 
 function Walk({ m }: { m: Meeting }) {
@@ -35,14 +38,19 @@ function Walk({ m }: { m: Meeting }) {
   });
 
   return (
-    <div className="screen-page" style={{ display: 'flex', flexDirection: 'column' }}>
-      <div style={{ flex: 1, minHeight: 0 }} onClick={next}><Stage view={toScreen(s, 0, { code: '—', url: '' })} /></div>
-      <div className="topbar" style={{ position: 'static', borderTop: '1px solid var(--line)', borderBottom: 0 }}>
-        <button className="btn btn-ghost" onClick={() => navigate('/')}><Icon name="left" />Библиотека</button>
-        <span className="muted grow">Предпросмотр · {cur ? `${idx + 1} / ${blocks.length} · ${cur.title || cur.heading || ''}` : 'Обложка'} · активности показаны в исходном состоянии</span>
+    <div className="screen-page pv-page">
+      {/* Холст проектора в превью может быть с полями — это не экран участника. Щелчок — то же, что «Дальше». */}
+      <main id="main" tabIndex={-1} className="pv-page-stage" onClick={next} aria-label="Слайд предпросмотра"><Stage view={toScreen(s, 0, { code: '—', url: '' })} /></main>
+      <nav className="pv-bar" aria-label="Предпросмотр">
+        <button className="btn btn-ghost" onClick={() => navigate('/')} aria-label="В библиотеку"><Icon name="left" /><span className="pv-bar-wide">Библиотека</span></button>
+        <div className="pv-bar-status" role="status">
+          <b>{cur ? `${idx + 1} / ${blocks.length}` : 'Обложка'}</b>
+          {cur && <span className="pv-bar-title">{cur.title || cur.heading || ''}</span>}
+          <span className="pv-bar-note">Предпросмотр · активности в исходном состоянии</span>
+        </div>
         <button className="btn btn-icon" onClick={prev} aria-label="Назад"><Icon name="left" /></button>
         <button className="btn btn-primary" onClick={next}>Дальше <Icon name="right" size={14} /></button>
-      </div>
+      </nav>
     </div>
   );
 }

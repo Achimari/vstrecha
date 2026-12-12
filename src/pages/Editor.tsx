@@ -1,18 +1,20 @@
 // Блочный редактор: Встреча → Секции → Блоки. Автосохранение, drag-and-drop, предпросмотр экрана.
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { api, download } from '../lib/api.ts';
-import { Link } from '../lib/router.tsx';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { api, download, type ApiError } from '../lib/api.ts';
+import { Link, navigate, setNavGuard, useTitle } from '../lib/router.tsx';
 import {
   Meeting, BLOCK_TYPES, BLOCK_LABELS, VISIBILITY, VISIBILITY_LABELS, ACTIVITY_KINDS, ACTIVITY_LABELS, Activity as ActivitySchema,
   newBlock, uid, onScreen, type Activity, type Block, type Section, type BlockType, type Palette,
 } from '../../shared/schema.ts';
 import { exportMarkdown, importText } from '../../shared/markdown.ts';
-import { stepCount } from '../../shared/session.ts';
+import { stepCount, mainPassageBlock, readablePassage } from '../../shared/session.ts';
 import { Stage, previewView } from '../stage/Stage.tsx';
 import { VISUALS } from '../visuals/index.ts';
 import { Topbar } from '../ui/Topbar.tsx';
 import { Icon } from '../ui/icons.tsx';
-import { Menu, confirmDialog, toast, toastError } from '../ui/kit.tsx';
+import { Menu, PageState, choiceDialog, confirmDialog, toast, toastError } from '../ui/kit.tsx';
+import { meetingIssues, scaleIssue } from '../../shared/activities.ts';
+import { visualIssues } from '../../shared/visuals.ts';
 import { startMeeting } from './Library.tsx';
 
 type Save = 'saved' | 'dirty' | 'saving' | 'error';
@@ -20,80 +22,206 @@ const lines = (s: string) => s.split('\n').map((x) => x.trim()).filter(Boolean);
 
 export function Editor({ id }: { id: string }) {
   const [m, setM] = useState<Meeting | null>(null);
+  const [loadErr, setLoadErr] = useState<unknown>(null);
   const [save, setSave] = useState<Save>('saved');
-  const [saveErr, setSaveErr] = useState('');
+  const [saveErr, setSaveErr] = useState<{ message: string; conflict: boolean } | null>(null);
   const [tab, setTab] = useState<'structure' | 'meta' | 'source'>('structure');
   const [sel, setSel] = useState<string | null>(null);
+  // Последний удалённый блок: «Вернуть» восстанавливает его целиком на прежнее место (обычной правкой с автосохранением).
+  const [undo, setUndo] = useState<{ block: Block; sid: string; index: number } | null>(null);
   const base = useRef<string>('');
+  useTitle(m ? `Редактор: ${m.title}` : 'Редактор');
 
-  useEffect(() => { api<Meeting>(`/meetings/${id}`).then((x) => { base.current = x.updatedAt; setM(x); setSel(x.sections[0]?.blocks[0]?.id ?? null); }).catch(toastError); }, [id]);
+  const load = () => {
+    setLoadErr(null);
+    api<Meeting>(`/meetings/${id}`).then((x) => {
+      base.current = x.updatedAt; mRef.current = x; ver.current = savedVer.current;
+      setM(x); setSave('saved'); setSaveErr(null); setSel((s) => s ?? x.sections[0]?.blocks[0]?.id ?? null);
+    }).catch(setLoadErr);
+  };
+  useEffect(load, [id]);
 
-  // Автосохранение: через 800 мс после последнего изменения.
-  useEffect(() => {
-    if (!m || save !== 'dirty') return;
-    const t = setTimeout(async () => {
-      const check = Meeting.safeParse(m);
-      if (!check.success) { setSave('error'); setSaveErr(check.error.issues[0]?.message ?? 'Ошибка данных'); return; }
+  /*
+   * Сохранение. ver — номер последней правки, savedVer — последней, которую подтвердил сервер.
+   * «Сохранено» показывается только когда сервер принял текущее содержимое. Конкурентность — baseUpdatedAt (409).
+   * Все сохранения идут по одной очереди (chain): никогда два PUT одновременно, у каждого — актуальный baseUpdatedAt.
+   * flush() возвращает true, только когда сервер подтвердил именно последнюю правку (дожимает новые, набранные во время записи).
+   */
+  const mRef = useRef<Meeting | null>(null);
+  const ver = useRef(0), savedVer = useRef(0);
+  const chain = useRef<Promise<boolean>>(Promise.resolve(true));
+  const drain = async (): Promise<boolean> => {
+    while (savedVer.current !== ver.current) {
+      const v = ver.current, data = mRef.current!;
+      const check = Meeting.safeParse(data);
+      const issues = check.success ? meetingIssues(check.data) : [];
+      if (!check.success || issues.length) {
+        setSave('error');
+        setSaveErr({ message: check.success ? `Ошибка в данных: ${issues[0]}` : `Ошибка в данных: ${check.error.issues[0]?.path.join('.')} — ${check.error.issues[0]?.message ?? ''}`, conflict: false });
+        return false;
+      }
       setSave('saving');
       try {
-        const r = await api<Meeting>(`/meetings/${id}`, { method: 'PUT', body: { ...m, baseUpdatedAt: base.current } });
-        base.current = r.updatedAt;
-        setSave((s) => (s === 'saving' ? 'saved' : s));
-        setSaveErr('');
-      } catch (e) { setSave('error'); setSaveErr((e as Error).message); }
-    }, 800);
-    return () => clearTimeout(t);
-  }, [m, save, id]);
+        const r = await api<Meeting>(`/meetings/${id}`, { method: 'PUT', body: { ...data, baseUpdatedAt: base.current } });
+        base.current = r.updatedAt; savedVer.current = v; setSaveErr(null);
+        setSave(ver.current === v ? 'saved' : 'dirty');
+      } catch (e) {
+        setSave('error'); setSaveErr({ message: (e as ApiError).message, conflict: (e as ApiError).status === 409 });
+        return false;
+      }
+    }
+    return true;
+  };
+  const flush = (): Promise<boolean> => (chain.current = chain.current.then(drain, drain));
+  const flushRef = useRef(flush); flushRef.current = flush;
 
+  // Автосохранение через 800 мс после последней правки. После ошибки — только по явному «Повторить» или новой правке.
   useEffect(() => {
-    const warn = (e: BeforeUnloadEvent) => { if (save === 'dirty' || save === 'saving') e.preventDefault(); };
-    window.addEventListener('beforeunload', warn);
-    return () => window.removeEventListener('beforeunload', warn);
-  }, [save]);
+    if (save !== 'dirty') return;
+    const t = setTimeout(() => flushRef.current(), 800);
+    return () => clearTimeout(t);
+  }, [m, save]);
 
-  if (!m) return null;
+  // Передача (запуск, предпросмотр, уход): пока сервер не подтвердил последнюю версию, правка заблокирована (inert),
+  // чтобы запустилось ровно то, что видно в редакторе.
+  const [handoff, setHandoff] = useState<string | null>(null);
+  const handoffRef = useRef(handoff); handoffRef.current = handoff;
+  const finalSave = async (what: string) => {
+    setHandoff(what);
+    try { return await flushRef.current(); } finally { setHandoff(null); }
+  };
+
+  const unsaved = () => savedVer.current !== ver.current;
+  // Переход внутри приложения и «Назад/Вперёд» браузера: сначала сохранить; если не вышло — спросить, а не терять молча.
+  const discarded = useRef(false);
+  useEffect(() => setNavGuard(async () => {
+    if (!unsaved()) return true;
+    if (await finalSave('Сохраняем перед переходом…')) return true;
+    const conflict = !!saveErrRef.current?.conflict;
+    const pick = await choiceDialog('Изменения не сохранены',
+      conflict ? 'Встречу изменили в другой вкладке, ваши последние правки не записаны. Если уйти, они пропадут — можно остаться и решить, чью версию сохранить, или скачать свою.'
+        : 'Сервер не принял последние правки. Если уйти сейчас, они пропадут. Можно остаться и повторить сохранение или скачать свою версию в JSON.',
+      [{ label: 'Скачать мою версию' }, { label: 'Уйти без сохранения', danger: true }], 'Остаться');
+    if (pick === 0) { downloadMine(); return false; }
+    return discarded.current = pick === 1;
+  }), []);
+  const downloadMine = () => mRef.current && download(`${mRef.current.id}-несохранённое.json`, JSON.stringify(mRef.current, null, 2), 'application/json');
+  // Перезагрузка и закрытие вкладки: браузер спросит сам. Запрос при размонтировании — лишь попытка, не гарантия:
+  // данные защищает охрана переходов выше (она не даёт уйти, пока правка не подтверждена или явно не отброшена).
+  useEffect(() => {
+    const warn = (e: BeforeUnloadEvent) => { if (unsaved()) e.preventDefault(); };
+    window.addEventListener('beforeunload', warn);
+    return () => {
+      window.removeEventListener('beforeunload', warn);
+      if (unsaved() && mRef.current && !saveErrRef.current && !discarded.current) {
+        fetch(`/api/meetings/${id}`, { method: 'PUT', keepalive: true, credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...mRef.current, baseUpdatedAt: base.current }) }).catch(() => {});
+      }
+    };
+  }, []);
+  const saveErrRef = useRef(saveErr); saveErrRef.current = saveErr;
+
+  if (!m) return <><Topbar title="Редактор" /><main id="main" tabIndex={-1} className="page"><PageState error={loadErr} onRetry={load} what="встречу" /></main></>;
   const update = (fn: (x: Meeting) => Meeting | void) => {
-    setM((prev) => { const next = structuredClone(prev!); return fn(next) ?? next; });
+    if (handoffRef.current) return; // правки во время передачи не принимаются (интерфейс в это время inert)
+    const next = structuredClone(mRef.current!);
+    const out = fn(next) ?? next;
+    mRef.current = out; ver.current++;
+    setM(out);
     setSave('dirty');
   };
   const block = m.sections.flatMap((s) => s.blocks).find((b) => b.id === sel) ?? null;
+  // «Начать» работает с тем, что лежит на сервере: сначала дождаться подтверждения последней правки.
+  // Если встреча уже идёт — её снимок старше редактора: продолжить её или начать новую сессию с текущей версией.
+  const start = async () => {
+    if (handoffRef.current || !(await finalSave('Сохраняем перед запуском…'))) return;
+    let live: { code: string; meetingId: string; status: string } | undefined;
+    try { live = (await api<{ code: string; meetingId: string; status: string }[]>('/sessions')).find((x) => x.meetingId === id && x.status !== 'ended'); }
+    catch (e) { toastError(e); return; }
+    if (!live) return startMeeting(id, true);
+    const pick = await choiceDialog('Встреча уже идёт', `Сессия ${live.code} показывает версию на момент своего запуска — правки из редактора в неё не попадают. Продолжить её или начать новую сессию с текущей версией (идущая завершится)?`,
+      [{ label: 'Продолжить идущую', primary: true }, { label: 'Начать новую с этой версией' }]);
+    if (pick === 0) navigate(`/lead/${live.code}`);
+    if (pick === 1) startMeeting(id, true);
+  };
+  const overwrite = async () => {
+    try { const cur = await api<Meeting>(`/meetings/${id}`); base.current = cur.updatedAt; savedVer.current = -1; await flush(); } catch (e) { toastError(e); }
+  };
+  const saveLabel = save === 'saved' ? 'Сохранено' : save === 'saving' ? 'Сохраняем…' : save === 'dirty' ? 'Есть изменения' : 'Не сохранено';
+  const exportItems = (close: () => void) => (
+    <>
+      <button onClick={() => { close(); download(`${m.id}.md`, exportMarkdown(m), 'text/markdown'); }}><Icon name="download" />Экспорт Markdown</button>
+      <button onClick={() => { close(); download(`${m.id}.json`, JSON.stringify(m, null, 2), 'application/json'); }}><Icon name="download" />Экспорт JSON</button>
+      <hr />
+      <ImportButton onImport={(x) => { close(); update(() => ({ ...x, id: m.id, createdAt: m.createdAt })); toast('Содержимое заменено импортом'); }} />
+    </>
+  );
 
   return (
     <>
       <Topbar title={m.title}>
-        <span className={`ed-save ${save}`} title={saveErr}>{save === 'saved' ? 'Сохранено' : save === 'saving' ? 'Сохраняем…' : save === 'dirty' ? 'Есть изменения' : `Не сохранено: ${saveErr}`}</span>
-        <div className="seg" role="group" aria-label="Статус подготовки">
+        <span className={`ed-save ${save}`} role="status">{saveLabel}</span>
+        <div className="seg tb-wide" role="group" aria-label="Статус подготовки">
           <button aria-pressed={m.status === 'draft'} onClick={() => update((x) => { x.status = 'draft'; })}>Черновик</button>
           <button aria-pressed={m.status === 'ready'} onClick={() => update((x) => { x.status = 'ready'; })}>Готова</button>
         </div>
-        <Menu trigger={(open) => <button className="btn btn-ghost" onClick={open}><Icon name="download" size={14} />Импорт / экспорт</button>}>
-          {(close) => (
-            <>
-              <button onClick={() => { close(); download(`${m.id}.md`, exportMarkdown(m), 'text/markdown'); }}><Icon name="download" />Экспорт Markdown</button>
-              <button onClick={() => { close(); download(`${m.id}.json`, JSON.stringify(m, null, 2), 'application/json'); }}><Icon name="download" />Экспорт JSON</button>
-              <hr />
-              <ImportButton onImport={(x) => { close(); update(() => ({ ...x, id: m.id, createdAt: m.createdAt })); toast('Содержимое заменено импортом'); }} />
-            </>
-          )}
-        </Menu>
-        <Link to={`/preview/${id}`} className="btn btn-ghost"><Icon name="eye" size={14} />Предпросмотр</Link>
-        <button className="btn btn-primary" onClick={() => startMeeting(id)}><Icon name="play" size={12} />Начать</button>
+        <span className="tb-wide"><Menu label="Импорт и экспорт" trigger={(open) => <button className="btn btn-ghost" onClick={open}><Icon name="download" size={14} />Импорт / экспорт</button>}>{exportItems}</Menu></span>
+        <Link to={`/preview/${id}`} className="btn btn-ghost tb-wide"><Icon name="eye" size={14} />Предпросмотр</Link>
+        <span className="tb-narrow">
+          <Menu label="Действия встречи" trigger={(open) => <button className="btn btn-ghost" onClick={open}><Icon name="more" size={14} />Ещё</button>}>
+            {(close) => (
+              <>
+                <span className="menu-label">Статус подготовки</span>
+                <button onClick={() => { close(); update((x) => { x.status = 'draft'; }); }}><Icon name={m.status === 'draft' ? 'check' : 'doc'} />Черновик</button>
+                <button onClick={() => { close(); update((x) => { x.status = 'ready'; }); }}><Icon name={m.status === 'ready' ? 'check' : 'doc'} />Готова</button>
+                <hr />
+                <button onClick={() => { close(); navigate(`/preview/${id}`); }}><Icon name="eye" />Предпросмотр</button>
+                {exportItems(close)}
+              </>
+            )}
+          </Menu>
+        </span>
+        <button className="btn btn-primary" onClick={start} disabled={!!handoff}><Icon name="play" size={12} />Начать</button>
       </Topbar>
-      <div className="ed">
-        <nav className="ed-nav" aria-label="Структура">
+      {undo && (
+        <div className="ed-undo" role="status">
+          <span className="grow">Блок «{undo.block.title || undo.block.heading || BLOCK_LABELS[undo.block.type]}» удалён.</span>
+          <button className="btn btn-sm" onClick={() => {
+            const u = undo; setUndo(null);
+            update((x) => { const s = x.sections.find((y) => y.id === u.sid) ?? x.sections[0]; if (s) s.blocks.splice(Math.min(u.index, s.blocks.length), 0, u.block); });
+            setSel(u.block.id);
+          }}><Icon name="restart" size={13} />Вернуть блок</button>
+          <button className="btn btn-sm btn-ghost btn-icon" aria-label="Скрыть сообщение" onClick={() => setUndo(null)}><Icon name="x" /></button>
+        </div>
+      )}
+      {handoff && <div className="ed-handoff" role="status">{handoff} Правка недоступна, пока сервер не подтвердит сохранение.</div>}
+      {save === 'error' && saveErr && (
+        <div className="ed-alert" role="alert">
+          <div className="grow"><b>Изменения не сохранены.</b> {saveErr.message} Ваши правки остаются в этой вкладке.</div>
+          <div className="row wrap">
+            {saveErr.conflict ? <>
+              <button className="btn btn-sm" onClick={overwrite}>Сохранить мою версию поверх</button>
+              <button className="btn btn-sm btn-ghost" onClick={async () => { if (await confirmDialog('Загрузить версию с сервера?', 'Ваши несохранённые правки в этой вкладке будут потеряны. Можно сначала скачать их в JSON.', 'Загрузить с сервера')) load(); }}>Загрузить с сервера</button>
+            </> : <button className="btn btn-sm" onClick={() => flush()}>Повторить сохранение</button>}
+            <button className="btn btn-sm btn-ghost" onClick={downloadMine}><Icon name="download" size={13} />Скачать мою версию</button>
+          </div>
+        </div>
+      )}
+      <div className="ed" inert={!!handoff || undefined}>
+        <nav className="ed-nav" aria-label="Структура встречи">
           {m.sections.map((s, si) => (
             <div key={s.id} className="toc-sec">
               <div className="toc-sec-title"><span className="mono">{si + 1}</span>{s.title}</div>
               {s.blocks.map((b) => (
-                <button key={b.id} className={`toc-item ${b.id === sel ? 'cur' : ''}`} onClick={() => { setTab('structure'); setSel(b.id); document.getElementById(`ed-${b.id}`)?.scrollIntoView({ block: 'nearest' }); }}>
+                <button key={b.id} className={`toc-item ${b.id === sel ? 'cur' : ''}`} aria-current={b.id === sel || undefined} onClick={() => { setTab('structure'); setSel(b.id); requestAnimationFrame(() => document.getElementById(`ed-${b.id}`)?.scrollIntoView({ block: 'nearest' })); }}>
                   <span className="toc-mark" /><span className="toc-label">{b.title || b.heading || BLOCK_LABELS[b.type]}</span>
                 </button>
               ))}
             </div>
           ))}
         </nav>
-        <main className="ed-main">
-          <div className="ed-tabs">
+        <main className="ed-main" id="main" tabIndex={-1}>
+          <h1 className="sr-only">Редактор встречи «{m.title}»</h1>
+          <div className="ed-tabs" role="group" aria-label="Раздел редактора">
             <button aria-pressed={tab === 'structure'} onClick={() => setTab('structure')}>Секции и блоки</button>
             <button aria-pressed={tab === 'meta'} onClick={() => setTab('meta')}>Сведения и оформление</button>
             <button aria-pressed={tab === 'source'} onClick={() => setTab('source')}>Исходник</button>
@@ -101,13 +229,13 @@ export function Editor({ id }: { id: string }) {
           {tab === 'meta' && <MetaForm m={m} update={update} />}
           {tab === 'source' && (
             <div className="stack">
-              <p className="ed-hint">Исходный конспект хранится без изменений отдельно от адаптированной структуры. Здесь можно дополнить его, но импорт никогда не перезаписывает его без вашего действия.</p>
-              <textarea className="textarea" style={{ minHeight: '60vh', fontFamily: 'var(--font-serif)', fontSize: 15 }} value={m.source} onChange={(e) => update((x) => { x.source = e.target.value; })} />
+              <p className="ed-hint" id="src-help">Исходный конспект хранится без изменений отдельно от адаптированной структуры. Здесь можно дополнить его, но импорт никогда не перезаписывает его без вашего действия.</p>
+              <textarea className="textarea" aria-label="Исходный конспект" aria-describedby="src-help" style={{ minHeight: '60vh', fontFamily: 'var(--font-serif)', fontSize: 15 }} value={m.source} onChange={(e) => update((x) => { x.source = e.target.value; })} />
             </div>
           )}
-          {tab === 'structure' && <Structure m={m} update={update} sel={sel} setSel={setSel} />}
+          {tab === 'structure' && <Structure m={m} update={update} sel={sel} setSel={setSel} onDeleted={setUndo} />}
         </main>
-        <aside className="ed-preview">
+        <aside className="ed-preview" aria-label="Предпросмотр экрана">
           <BlockPreview m={m} b={block} />
         </aside>
       </div>
@@ -134,7 +262,7 @@ function ImportButton({ onImport }: { onImport: (m: Meeting) => void }) {
 
 /* ---------- Структура ---------- */
 
-function Structure({ m, update, sel, setSel }: { m: Meeting; update: (fn: (x: Meeting) => Meeting | void) => void; sel: string | null; setSel: (id: string | null) => void }) {
+function Structure({ m, update, sel, setSel, onDeleted }: { m: Meeting; update: (fn: (x: Meeting) => Meeting | void) => void; sel: string | null; setSel: (id: string | null) => void; onDeleted: (u: { block: Block; sid: string; index: number }) => void }) {
   const drag = useRef<string | null>(null);
   const [over, setOver] = useState<string | null>(null);
   const [dragging, setDragging] = useState<string | null>(null);
@@ -164,14 +292,16 @@ function Structure({ m, update, sel, setSel }: { m: Meeting; update: (fn: (x: Me
           onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setOver(null); }}
           onDrop={(e) => { e.preventDefault(); if (drag.current) move(drag.current, s.id, over?.startsWith('blk:') ? over.slice(4) : null); drag.current = null; setOver(null); setDragging(null); }}>
           <div className="ed-sec-head">
-            <span className="mono muted" style={{ fontSize: 12 }}>{si + 1}</span>
-            <input className="input grow" value={s.title} onChange={(e) => update((x) => { x.sections[si].title = e.target.value; })} aria-label="Название секции" />
-            <input className="input" style={{ width: 170 }} value={s.ref ?? ''} placeholder="Отрывок" onChange={(e) => update((x) => { x.sections[si].ref = e.target.value || undefined; })} aria-label="Отрывок секции" />
-            <button className="btn btn-sm btn-ghost btn-icon" disabled={si === 0} onClick={() => update((x) => { [x.sections[si - 1], x.sections[si]] = [x.sections[si], x.sections[si - 1]]; })} aria-label="Секцию выше"><Icon name="up" /></button>
-            <button className="btn btn-sm btn-ghost btn-icon" disabled={si === m.sections.length - 1} onClick={() => update((x) => { [x.sections[si + 1], x.sections[si]] = [x.sections[si], x.sections[si + 1]]; })} aria-label="Секцию ниже"><Icon name="down" /></button>
-            <button className="btn btn-sm btn-ghost btn-icon btn-danger" aria-label="Удалить секцию" onClick={async () => {
-              if (!s.blocks.length || await confirmDialog('Удалить секцию?', `Секция «${s.title}» и все её блоки (${s.blocks.length}) будут удалены.`)) update((x) => { x.sections.splice(si, 1); });
-            }}><Icon name="trash" size={14} /></button>
+            <span className="mono muted ed-sec-no" aria-hidden>{si + 1}</span>
+            <input className="input ed-sec-title" value={s.title} onChange={(e) => update((x) => { x.sections[si].title = e.target.value; })} aria-label={`Название секции ${si + 1}`} />
+            <div className="ed-sec-actions" role="group" aria-label={`Секция ${si + 1}`}>
+              <button className="btn btn-sm btn-ghost btn-icon" disabled={si === 0} onClick={() => update((x) => { [x.sections[si - 1], x.sections[si]] = [x.sections[si], x.sections[si - 1]]; })} aria-label="Секцию выше"><Icon name="up" /></button>
+              <button className="btn btn-sm btn-ghost btn-icon" disabled={si === m.sections.length - 1} onClick={() => update((x) => { [x.sections[si + 1], x.sections[si]] = [x.sections[si], x.sections[si + 1]]; })} aria-label="Секцию ниже"><Icon name="down" /></button>
+              <button className="btn btn-sm btn-ghost btn-icon btn-danger" aria-label="Удалить секцию" onClick={async () => {
+                if (!s.blocks.length || await confirmDialog('Удалить секцию?', `Секция «${s.title}» и все её блоки (${s.blocks.length}) будут удалены.`)) update((x) => { x.sections.splice(si, 1); });
+              }}><Icon name="trash" size={14} /></button>
+            </div>
+            <input className="input ed-sec-ref" value={s.ref ?? ''} placeholder="Отрывок, например Филиппийцам 3:1–6" onChange={(e) => update((x) => { x.sections[si].ref = e.target.value || undefined; })} aria-label={`Отрывок секции ${si + 1}`} />
           </div>
           <div className="ed-sec-body">
             {s.blocks.map((b) => (
@@ -179,26 +309,36 @@ function Structure({ m, update, sel, setSel }: { m: Meeting; update: (fn: (x: Me
                 className={`ed-blk ${b.id === sel ? 'sel' : ''} ${dragging === b.id ? 'dragging' : ''} ${over === `blk:${b.id}` ? 'drop-before' : ''}`}
                 onDragOver={(e) => { if (drag.current && drag.current !== b.id) { e.preventDefault(); e.stopPropagation(); setOver(`blk:${b.id}`); } }}
                 onDrop={(e) => { e.preventDefault(); e.stopPropagation(); if (drag.current && drag.current !== b.id) move(drag.current, s.id, b.id); drag.current = null; setOver(null); setDragging(null); }}>
-                <div className="ed-blk-head" onClick={() => setSel(b.id === sel ? null : b.id)}>
-                  <span className="ed-grip" draggable title="Перетащите, чтобы переместить"
+                <div className="ed-blk-head">
+                  {/* Перетаскивание — только для мыши; с клавиатуры и на телефоне — «Выше/Ниже» и «Переместить в секцию» в меню блока. */}
+                  <span className="ed-grip" draggable aria-hidden title="Перетащите, чтобы переместить"
                     onDragStart={(e) => { drag.current = b.id; setDragging(b.id); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', b.id); }}
-                    onDragEnd={() => { drag.current = null; setDragging(null); setOver(null); }}
-                    onClick={(e) => e.stopPropagation()}><Icon name="grip" size={14} /></span>
-                  <span className="blk-type" style={{ width: 150, flex: 'none' }}>{BLOCK_LABELS[b.type]}</span>
-                  <span className="ed-blk-title">{b.title || b.heading || b.text || <span className="muted">Без подписи</span>}{b.visibility !== 'leader' && <span className="muted">· {VISIBILITY_LABELS[b.visibility].toLowerCase()}</span>}</span>
-                  <Menu trigger={(open) => <button className="btn btn-sm btn-ghost btn-icon" onClick={(e) => { e.stopPropagation(); open(); }} aria-label="Действия блока"><Icon name="more" /></button>}>
+                    onDragEnd={() => { drag.current = null; setDragging(null); setOver(null); }}><Icon name="grip" size={14} /></span>
+                  <button className="ed-blk-toggle" aria-expanded={b.id === sel} aria-controls={`ed-body-${b.id}`} onClick={() => setSel(b.id === sel ? null : b.id)}>
+                    <span className="blk-type">{BLOCK_LABELS[b.type]}</span>
+                    <span className="ed-blk-title">{b.title || b.heading || b.text || <span className="muted">Без подписи</span>}{b.visibility !== 'leader' && <span className="muted">· {VISIBILITY_LABELS[b.visibility].toLowerCase()}</span>}</span>
+                  </button>
+                  <Menu label="Действия блока" trigger={(open) => <button className="btn btn-sm btn-ghost btn-icon" onClick={open} aria-label={`Действия блока «${b.title || b.heading || BLOCK_LABELS[b.type]}»`}><Icon name="more" /></button>}>
                     {(close) => (
                       <>
+                        <button disabled={si === 0 && s.blocks[0]?.id === b.id} onClick={() => { close(); update((x) => { const l = findLoc(x, b.id)!; const [blk] = l.s.blocks.splice(l.i, 1); if (l.i > 0) l.s.blocks.splice(l.i - 1, 0, blk); else { const p = x.sections[x.sections.indexOf(l.s) - 1]; p.blocks.push(blk); } }); }}><Icon name="up" />Переместить выше</button>
+                        <button disabled={si === m.sections.length - 1 && s.blocks.at(-1)?.id === b.id} onClick={() => { close(); update((x) => { const l = findLoc(x, b.id)!; const [blk] = l.s.blocks.splice(l.i, 1); if (l.i < l.s.blocks.length) l.s.blocks.splice(l.i + 1, 0, blk); else { const n = x.sections[x.sections.indexOf(l.s) + 1]; n.blocks.unshift(blk); } }); }}><Icon name="down" />Переместить ниже</button>
                         <button onClick={() => { close(); const copy = { ...structuredClone(b), id: uid() }; update((x) => { const l = findLoc(x, b.id)!; l.s.blocks.splice(l.i + 1, 0, copy); }); setSel(copy.id); }}><Icon name="copy" />Дублировать</button>
                         <span className="menu-label">Переместить в секцию</span>
                         {m.sections.filter((t) => t.id !== s.id).map((t) => <button key={t.id} onClick={() => { close(); move(b.id, t.id, null); }}><Icon name="right" />{t.title}</button>)}
                         <hr />
-                        <button className="btn-danger" onClick={() => { close(); update((x) => { const l = findLoc(x, b.id)!; l.s.blocks.splice(l.i, 1); }); }}><Icon name="trash" />Удалить блок</button>
+                        <button className="btn-danger" onClick={() => {
+                          close();
+                          const i = s.blocks.findIndex((y) => y.id === b.id);
+                          update((x) => { const l = findLoc(x, b.id)!; l.s.blocks.splice(l.i, 1); });
+                          onDeleted({ block: structuredClone(b), sid: s.id, index: i });
+                          if (sel === b.id) setSel(null);
+                        }}><Icon name="trash" />Удалить блок</button>
                       </>
                     )}
                   </Menu>
                 </div>
-                {b.id === sel && <BlockForm key={b.id} b={b} onChange={(fn) => update((x) => { const l = findLoc(x, b.id)!; fn(l.s.blocks[l.i]); })} />}
+                {b.id === sel && <div id={`ed-body-${b.id}`}><BlockForm key={b.id} b={b} onChange={(fn) => update((x) => { const l = findLoc(x, b.id)!; fn(l.s.blocks[l.i]); })} /></div>}
               </div>
             ))}
             <div className="ed-add"><AddBlock onAdd={(t) => addBlock(s.id, t)} /></div>
@@ -212,7 +352,7 @@ function Structure({ m, update, sel, setSel }: { m: Meeting; update: (fn: (x: Me
 
 function AddBlock({ onAdd }: { onAdd: (t: BlockType) => void }) {
   return (
-    <Menu align="left" trigger={(open) => <button className="btn btn-sm btn-ghost" onClick={open}><Icon name="plus" size={13} />Добавить блок</button>}>
+    <Menu align="left" label="Тип нового блока" trigger={(open) => <button className="btn btn-sm btn-ghost" onClick={open}><Icon name="plus" size={13} />Добавить блок</button>}>
       {(close) => <div className="ed-types">{BLOCK_TYPES.map((t) => <button key={t} onClick={() => { close(); onAdd(t); }}>{BLOCK_LABELS[t]}</button>)}</div>}
     </Menu>
   );
@@ -230,16 +370,22 @@ function LinesField({ label, value, onChange, hint, rows = 4 }: { label: string;
   );
 }
 
-function JsonField({ label, value, onChange }: { label: string; value: unknown; onChange: (v: any) => void }) {
+/** JSON-поле: изменение применяется, только если JSON разобран и прошёл проверку check; иначе — ошибки по полям. */
+function JsonField({ label, value, onChange, check }: { label: string; value: unknown; onChange: (v: any) => void; check?: (v: any) => string[] }) {
   const [raw, setRaw] = useState(JSON.stringify(value, null, 2));
-  const [err, setErr] = useState('');
+  const [errs, setErrs] = useState<string[]>([]);
+  const id = useId();
   return (
     <label className="field full"><span>{label}</span>
-      <textarea className="textarea mono" rows={8} style={{ fontSize: 12.5 }} value={raw} onChange={(e) => {
+      <textarea className="textarea mono" rows={8} style={{ fontSize: 12.5 }} value={raw} aria-invalid={errs.length > 0 || undefined} aria-describedby={errs.length ? id : undefined} onChange={(e) => {
         setRaw(e.target.value);
-        try { onChange(JSON.parse(e.target.value)); setErr(''); } catch { setErr('Некорректный JSON — изменения не применены'); }
+        let v: unknown;
+        try { v = JSON.parse(e.target.value); } catch { setErrs(['Некорректный JSON']); return; }
+        const issues = check?.(v) ?? [];
+        setErrs(issues);
+        if (!issues.length) onChange(v);
       }} />
-      {err && <small style={{ color: '#ff8b7a' }}>{err}</small>}
+      {errs.length > 0 && <small className="ed-err" id={id} role="alert">Изменения не применены: {errs.join('; ')}</small>}
     </label>
   );
 }
@@ -318,26 +464,78 @@ function BlockForm({ b, onChange }: { b: Block; onChange: (fn: (b: Block) => voi
 
 const onScreenish = (b: Block) => b.visibility !== 'leader' || ['heading', 'statement', 'big-idea'].includes(b.type);
 
+type Media = NonNullable<Block['media']>;
+
+/** Загрузка файла на свой сервер; вернёт адрес или null (ошибка показана уведомлением). */
+async function uploadFile(f: File): Promise<string | null> {
+  try { const r = await api<{ url: string }>(`/uploads?name=${encodeURIComponent(f.name)}`, { raw: f }); toast('Файл загружен'); return r.url; }
+  catch (err) { toastError(err); return null; }
+}
+
 function MediaForm({ b, set }: { b: Block; set: <K extends keyof Block>(k: K, v: Block[K]) => void }) {
   const kind = b.type === 'heading' ? 'image' : b.type as 'image' | 'video' | 'audio';
-  const media = b.media ?? { kind, url: '' };
-  const ref = useRef<HTMLInputElement>(null);
+  const media: Media = b.media ?? { kind, url: '' };
+  // Все поля, в т. ч. пришедшие из импорта, сохраняются: меняется только то, что правят здесь.
+  const put = (patch: Partial<Media>) => set('media', { ...media, kind, ...patch });
+  const file = useRef<HTMLInputElement>(null);
+  const vtt = useRef<HTMLInputElement>(null);
+  const [x, y] = (media.focus ?? '50% 50%').split(' ').map((v) => parseInt(v, 10));
+  const [broken, setBroken] = useState(false);
+  useEffect(() => setBroken(false), [media.url]);
   return (
     <div className="ed-grid">
       <span className="ed-subhead full">{b.type === 'heading' ? 'Фотография к заголовку (необязательно, визуал «карта главы»)' : 'Медиафайл'}</span>
-      <Text label="Адрес файла" value={media.url} onChange={(v) => set('media', { ...media, kind, url: v })} placeholder="/uploads/… или https://…" full />
-      <div className="row full">
-        <button className="btn btn-sm" onClick={() => ref.current?.click()}><Icon name="upload" size={13} />Загрузить на сервер</button>
-        <span className="ed-hint">Файл хранится на вашем сервере — работает и без интернета в локальной сети.</span>
-        <input ref={ref} type="file" hidden accept={`${kind}/*`} onChange={async (e) => {
+      <Text label="Адрес файла" value={media.url} onChange={(v) => put({ url: v, width: undefined, height: undefined })} placeholder="/uploads/… или https://…" full />
+      <div className="row full wrap">
+        <button className="btn btn-sm" onClick={() => file.current?.click()}><Icon name="upload" size={13} />Загрузить на сервер</button>
+        <span className="ed-hint">Файл хранится на вашем сервере — работает и без интернета в локальной сети. SVG не принимается — сохраните схему как PNG или WebP.</span>
+        <input ref={file} type="file" hidden accept={kind === 'image' ? 'image/png,image/jpeg,image/webp,image/gif' : `${kind}/*`} onChange={async (e) => {
           const f = e.target.files?.[0]; e.target.value = '';
-          if (!f) return;
-          try { const r = await api<{ url: string }>(`/uploads?name=${encodeURIComponent(f.name)}`, { raw: f }); set('media', { ...media, kind, url: r.url }); toast('Файл загружен'); } catch (err) { toastError(err); }
+          const url = f && await uploadFile(f);
+          if (url) put({ url, width: undefined, height: undefined });
         }} />
       </div>
-      <Text label="Описание (для доступности)" value={media.alt} onChange={(v) => set('media', { ...media, kind, alt: v })} />
-      <Text label="Подпись на экране" value={media.caption} onChange={(v) => set('media', { ...media, kind, caption: v })} />
-      {kind !== 'image' && <p className="ed-hint full">На экране: шаг «Раскрыть» запускает воспроизведение, шаг назад — пауза.</p>}
+      {kind === 'image' && media.url && (
+        // Размер считывается из самого файла: телефон резервирует место заранее, без прыжков вёрстки.
+        <div className="ed-media-probe full">
+          {broken ? <span className="ed-err" role="alert">Изображение по этому адресу не загружается.</span> : (
+            <img src={media.url} alt="" onError={() => setBroken(true)} onLoad={(e) => {
+              const { naturalWidth: w, naturalHeight: h } = e.currentTarget;
+              if (w && h && (w !== media.width || h !== media.height)) put({ width: w, height: h });
+            }} style={{ objectPosition: media.focus }} />
+          )}
+          <span className="ed-hint">{media.width && media.height ? `${media.width}×${media.height} px` : 'Размер определится после загрузки'}</span>
+        </div>
+      )}
+      <Text label="Описание (для доступности)" value={media.alt} onChange={(v) => put({ alt: v || undefined })} placeholder="Что изображено — для тех, кто не видит" />
+      <Text label="Подпись на экране" value={media.caption} onChange={(v) => put({ caption: v || undefined })} />
+      {kind === 'image' && <>
+        <label className="field"><span>Как показывать на телефоне</span>
+          <select className="select" value={media.role ?? (b.type === 'heading' ? 'photo' : 'graphic')} onChange={(e) => put({ role: e.target.value as Media['role'] })}>
+            <option value="photo">Фотография — аккуратный кадр вокруг точки фокуса</option>
+            <option value="graphic">Схема или картинка с текстом — целиком, с увеличением</option>
+          </select>
+        </label>
+        {(media.role ?? (b.type === 'heading' ? 'photo' : 'graphic')) === 'photo' ? (
+          <fieldset className="field ed-focus"><legend>Точка фокуса кадра</legend>
+            <label>По горизонтали, %<input className="input" type="number" min={0} max={100} step={5} value={Number.isFinite(x) ? x : 50} onChange={(e) => put({ focus: `${Math.max(0, Math.min(100, Number(e.target.value) || 0))}% ${Number.isFinite(y) ? y : 50}%` })} /></label>
+            <label>По вертикали, %<input className="input" type="number" min={0} max={100} step={5} value={Number.isFinite(y) ? y : 50} onChange={(e) => put({ focus: `${Number.isFinite(x) ? x : 50}% ${Math.max(0, Math.min(100, Number(e.target.value) || 0))}%` })} /></label>
+          </fieldset>
+        ) : <div />}
+      </>}
+      {kind !== 'image' && <>
+        <Text label="Субтитры WebVTT: адрес файла .vtt" value={media.track} onChange={(v) => put({ track: v || undefined })} placeholder="/uploads/….vtt" />
+        <div className="row" style={{ alignSelf: 'end' }}>
+          <button className="btn btn-sm" onClick={() => vtt.current?.click()}><Icon name="upload" size={13} />Загрузить субтитры .vtt</button>
+          <input ref={vtt} type="file" hidden accept=".vtt,text/vtt" onChange={async (e) => {
+            const f = e.target.files?.[0]; e.target.value = '';
+            const url = f && await uploadFile(f);
+            if (url) put({ track: url });
+          }} />
+        </div>
+        <Text label="Текстовая расшифровка (видна участникам под плеером)" value={media.transcript} onChange={(v) => put({ transcript: v || undefined })} area />
+        <p className="ed-hint full">На экране: шаг «Раскрыть» запускает воспроизведение, шаг назад — пауза. Субтитры показываются, если браузер поддерживает их для этого вида файла; расшифровка доступна всегда.</p>
+      </>}
     </div>
   );
 }
@@ -355,8 +553,11 @@ function VisualForm({ b, onChange }: { b: Block; onChange: (fn: (b: Block) => vo
         </select>
       </label>
       {def && <p className="ed-hint full">{def.description}</p>}
-      {b.visual && !def && <p className="ed-hint full" style={{ color: '#ff8b7a' }}>Компонент «{b.visual.key}» не зарегистрирован.</p>}
-      {b.visual && <JsonField key={b.visual.key} label="Параметры (JSON)" value={b.visual.props} onChange={(v) => onChange((x) => { x.visual!.props = v; })} />}
+      {b.visual && !def && <p className="ed-hint full ed-err" role="alert">Компонент «{b.visual.key}» не зарегистрирован — выберите другой или «Нет».</p>}
+      {b.visual && <JsonField key={b.visual.key} label="Параметры (JSON)" value={b.visual.props}
+        check={(v) => (v && typeof v === 'object' && !Array.isArray(v) ? visualIssues({ key: b.visual!.key, props: v }) : ['параметры должны быть объектом { … }'])}
+        onChange={(v) => onChange((x) => { x.visual!.props = v; })} />}
+      {b.visual && def && visualIssues(b.visual).length > 0 && <p className="ed-hint full ed-err" role="alert">Сохранённые параметры повреждены: {visualIssues(b.visual).join('; ')}. Встречу нельзя будет начать, пока они не исправлены.</p>}
     </div>
   );
 }
@@ -389,8 +590,7 @@ function ActivityForm({ b, onChange }: { b: Block; onChange: (fn: (b: Block) => 
       <Text label="Вопрос / задание" value={a.prompt} onChange={(v) => setA({ prompt: v })} full />
       {a.kind === 'poll' && <><LinesField label="Варианты — по одному на строке" value={a.options} onChange={(v) => setA({ options: v })} /><label className="check"><input type="checkbox" checked={a.multi} onChange={(e) => setA({ multi: e.target.checked })} />Несколько вариантов</label></>}
       {a.kind === 'scale' && <>
-        <Text label="Минимум" value={String(a.min)} onChange={(v) => setA({ min: parseInt(v) || 0 })} />
-        <Text label="Максимум" value={String(a.max)} onChange={(v) => setA({ max: parseInt(v) || 5 })} />
+        <ScaleRange min={a.min} max={a.max} onChange={(min, max) => setA({ min, max })} />
         <Text label="Подпись минимума" value={a.minLabel} onChange={(v) => setA({ minLabel: v })} />
         <Text label="Подпись максимума" value={a.maxLabel} onChange={(v) => setA({ maxLabel: v })} />
       </>}
@@ -416,6 +616,31 @@ function ActivityForm({ b, onChange }: { b: Block; onChange: (fn: (b: Block) => 
       </>}
       <div className="full"><button className="btn btn-sm btn-ghost btn-danger" onClick={() => onChange((x) => { x.activity = undefined; })}><Icon name="trash" size={13} />Убрать активность</button></div>
     </div>
+  );
+}
+
+/**
+ * Границы шкалы. Ноль и отрицательные числа — допустимые значения (без подмены «|| 5»).
+ * Пара применяется, только когда она осмысленна; иначе — пояснение у поля, сохранённое значение не меняется.
+ */
+function ScaleRange({ min, max, onChange }: { min: number; max: number; onChange: (min: number, max: number) => void }) {
+  const [raw, setRaw] = useState({ min: String(min), max: String(max) });
+  const id = useId();
+  const parse = (v: string) => (/^-?\d+$/.test(v.trim()) ? Number(v) : NaN);
+  const lo = parse(raw.min), hi = parse(raw.max);
+  const err = Number.isNaN(lo) || Number.isNaN(hi) ? 'Введите целые числа' : scaleIssue({ min: lo, max: hi });
+  const set = (k: 'min' | 'max', v: string) => {
+    const next = { ...raw, [k]: v };
+    setRaw(next);
+    const a = parse(next.min), b = parse(next.max);
+    if (!Number.isNaN(a) && !Number.isNaN(b) && !scaleIssue({ min: a, max: b })) onChange(a, b);
+  };
+  return (
+    <>
+      <label className="field"><span>Минимум</span><input className="input" type="number" inputMode="numeric" step={1} value={raw.min} aria-invalid={!!err || undefined} aria-describedby={err ? id : undefined} onChange={(e) => set('min', e.target.value)} /></label>
+      <label className="field"><span>Максимум</span><input className="input" type="number" inputMode="numeric" step={1} value={raw.max} aria-invalid={!!err || undefined} aria-describedby={err ? id : undefined} onChange={(e) => set('max', e.target.value)} /></label>
+      {err && <small className="ed-err full" id={id} role="alert">Шкала не изменена: {err}.</small>}
+    </>
   );
 }
 
@@ -483,6 +708,7 @@ function MetaForm({ m, update }: { m: Meeting; update: (fn: (x: Meeting) => Meet
         <Text label="Название" value={m.title} onChange={(v) => set('title', v)} full />
         <Text label="Подзаголовок" value={m.subtitle} onChange={(v) => set('subtitle', v)} full />
         <Text label="Основной библейский отрывок" value={m.ref} onChange={(v) => set('ref', v)} />
+        <MainPassageField m={m} update={update} />
         <Text label="Продолжительность, мин" value={String(m.durationMin)} onChange={(v) => set('durationMin', parseInt(v) || 0)} />
         <Text label="Краткое описание" value={m.summary} onChange={(v) => set('summary', v)} area />
         <Text label="Основная мысль встречи" value={m.bigIdea} onChange={(v) => set('bigIdea', v)} area />
@@ -523,5 +749,29 @@ function MetaForm({ m, update }: { m: Meeting; update: (fn: (x: Meeting) => Meet
         <div className="full" style={{ aspectRatio: '16/9', borderRadius: 8, overflow: 'hidden', border: '1px solid var(--line-2)', maxWidth: 480 }}><Stage view={previewView(m, { kind: 'cover' })} /></div>
       </div>
     </div>
+  );
+}
+
+/**
+ * Какой блок Писания участники открывают кнопкой «Библейский текст». Только блоки, видимые участникам, с текстом стихов.
+ * «Автоматически» — блок, ссылка которого совпадает с основным отрывком встречи.
+ */
+function MainPassageField({ m, update }: { m: Meeting; update: (fn: (x: Meeting) => Meeting | void) => void }) {
+  const all = m.sections.flatMap((s) => s.blocks).filter((b) => b.type === 'scripture');
+  const effective = mainPassageBlock(m);
+  const invalid = m.mainPassage && !effective;
+  return (
+    <label className="field full"><span>Текст для кнопки «Библейский текст» у участников</span>
+      <select className="select" value={m.mainPassage ?? ''} aria-describedby="main-passage-help" aria-invalid={invalid || undefined}
+        onChange={(e) => update((x) => { x.mainPassage = e.target.value || undefined; })}>
+        <option value="">Автоматически — блок со ссылкой «{m.ref || '—'}»</option>
+        {all.map((b) => <option key={b.id} value={b.id} disabled={!readablePassage(b)}>{b.ref || b.title || 'Писание без ссылки'} · {b.verses?.length ?? 0} ст.{readablePassage(b) ? '' : ' — недоступен участникам'}</option>)}
+      </select>
+      <small className="ed-hint" id="main-passage-help" style={invalid ? { color: '#ff8b7a' } : undefined}>
+        {effective ? `Участники увидят: ${effective.ref || 'отрывок'} (${effective.verses!.length} ст.).`
+          : invalid ? 'Выбранный блок скрыт от участников или без текста — участники увидят «текст не добавлен».'
+          : 'Подходящий блок не найден — участники увидят «текст не добавлен». Добавьте блок «Библейский отрывок», видимый участникам.'}
+      </small>
+    </label>
   );
 }

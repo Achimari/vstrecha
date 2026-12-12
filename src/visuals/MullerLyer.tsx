@@ -1,5 +1,5 @@
 // Иллюзия Мюллера-Лайера: две равные линии кажутся разными. Шаг 1 (или «Проверить ответ») — измерение.
-import type { VisualCtx, VisualDef } from './types.ts';
+import type { PhoneCtx, VisualCtx, VisualDef } from './types.ts';
 
 const L = 720, CX = 800, F = 92, A = (36 * Math.PI) / 180;
 const x0 = CX - L / 2, x1 = CX + L / 2;
@@ -44,11 +44,17 @@ function Screen({ block, step, run, state }: VisualCtx) {
   );
 }
 
-function Phone({ run }: VisualCtx) {
+/** На телефоне — те же линии во всю ширину; результат измерения — обычным текстом, а не подписью в SVG. */
+function Phone({ block, run, step }: PhoneCtx) {
+  const measured = step >= 1 || !!run?.extraShown;
   return (
-    <svg className="vis-ml-phone" viewBox="200 180 1200 560">
-      <Lines measured={!!run?.extraShown} y1={330} y2={560} />
-    </svg>
+    <figure className="phv-ml">
+      <svg className="vis-ml-phone" viewBox="200 180 1200 560" role="img"
+        aria-label={measured ? 'Две горизонтальные линии, измерение показывает: они одинаковой длины' : 'Две горизонтальные линии с разными концами'}>
+        <Lines measured={measured} y1={330} y2={560} />
+      </svg>
+      {measured && !block.activity?.extra && <figcaption className="ph-extra">Измерение: линии одинаковой длины.</figcaption>}
+    </figure>
   );
 }
 

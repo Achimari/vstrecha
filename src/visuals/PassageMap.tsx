@@ -2,7 +2,8 @@
 // Основные мысли не показываются — их раскрывает ведущий позже.
 import { useState } from 'react';
 import { parseRange } from '../stage/fit.ts';
-import type { VisualCtx, VisualDef } from './types.ts';
+import type { PhoneCtx, VisualCtx, VisualDef } from './types.ts';
+import { PhoneImage } from '../ui/PhoneMedia.tsx';
 
 function Screen({ block, props, meta }: VisualCtx) {
   const segs = meta.outline.map((o) => parseRange(o.ref)).filter(Boolean) as { chapter: number; from: number; to: number }[];
@@ -36,9 +37,34 @@ function Screen({ block, props, meta }: VisualCtx) {
   );
 }
 
+/**
+ * Телефон: заголовок секции один раз, ссылка, фотография как отдельный кадр и короткий прогресс —
+ * только если известно число отрывков (meta.outlineCount). Самих мыслей отрывков на телефоне нет.
+ */
+function Phone({ block, props, meta }: PhoneCtx) {
+  const active = Number(props.active ?? -1);
+  const n = meta.outlineCount;
+  const counted = active >= 0 && n > 0 && active < n;
+  return (
+    <div className="phv-map">
+      {counted && <span className="ph-kicker">Отрывок {active + 1} из {n}</span>}
+      <h1>{block.heading}</h1>
+      {block.ref && <span className="ph-ref">{block.ref}</span>}
+      {counted && (
+        <ol className="phv-steps" aria-hidden>
+          {Array.from({ length: n }, (_, i) => <li key={i} className={i === active ? 'on' : i < active ? 'past' : ''} />)}
+        </ol>
+      )}
+      {block.media?.kind === 'image' && block.media.url && <PhoneImage media={block.media} role="photo" />}
+    </div>
+  );
+}
+
 export const passageMap: VisualDef = {
   label: 'Заголовок секции с картой главы',
   description: 'Заголовок секции и шкала стихов главы из «Ключевых мыслей по отрывкам». props.active — номер текущего отрывка (с 0). Фотография блока (media, image): широкая полоса внизу или кадр справа — чередуются по номеру отрывка.',
   example: { active: 0 },
   Screen,
+  Phone,
+  phoneHeading: true,
 };

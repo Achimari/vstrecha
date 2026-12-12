@@ -1,0 +1,105 @@
+{
+  "date": "2026-12-05",
+  "commands": {
+    "check": "passed",
+    "unit": {
+      "passed": 51,
+      "failed": 0
+    },
+    "build": "passed",
+    "e2e": {
+      "passed": 47,
+      "failed": 0,
+      "projects": {
+        "chromium": "all specs (31)",
+        "webkit": "audit-v2 spec (16)"
+      }
+    },
+    "npmAudit": "0 vulnerabilities"
+  },
+  "items": {
+    "AUD-01": [
+      "resolved",
+      "SVG uploads rejected; images checked by signature; every /uploads/* served with CSP sandbox + nosniff (covers already-hosted SVG). E2E: marker SVG opened directly and in iframe/object/embed/img does not run; PNG and VTT still load (Chromium+WebKit)."
+    ],
+    "AUD-02": [
+      "resolved",
+      "Projector meta.outline = refs only; visual props projected per step by revealVisual (shared/visuals.ts). Unit: full serialized screen/participant/history payload at cover and every step of orbit/direction/converge in screen and both visibility."
+    ],
+    "AUD-03": [
+      "resolved",
+      "Router popstate goes through the same nav guard; cancel restores history position. E2E: save-then-Back, failed save + Остаться (twice), explicit discard + Forward, conflict + recovery."
+    ],
+    "AUD-04": [
+      "resolved",
+      "Single save queue drains to the latest revision; editor inert during handoff; existing live session -> explicit resume/new choice. E2E: held PUT, typing blocked, session contains acknowledged version, max 1 concurrent PUT."
+    ],
+    "AUD-05": [
+      "resolved",
+      "Per-key zod contracts; server rejects PUT/POST meeting and session start with block+field errors; JSON field applies only valid props; damaged legacy visual renders without schema; Boundary around Screen/Phone. Unit + E2E."
+    ],
+    "AUD-06": [
+      "resolved",
+      "ParticipantView.step; history records step advances; phone components render projected props; live current entry uses current step. Unit every step; E2E phone orbit/direction/converge incl. both-visible step 2."
+    ],
+    "AUD-07": [
+      "resolved",
+      "Menu stops key propagation; leader handler ignores handled events, open menus and modal dialogs (Enter on selected drawer item kept). E2E: arrows/Home/End/letters/Escape in menu leave rev/stage/cursor unchanged; drawer regression."
+    ],
+    "AUD-08": [
+      "resolved",
+      "Block delete -> «Вернуть блок» restores full block at its position; reset-round/restart confirm when responses exist. E2E keyboard delete+undo with autosave; cancel leaves server responses intact."
+    ],
+    "AUD-09": [
+      "resolved",
+      "Menu rendered in a fixed-position portal, flips up/down, max-height + internal scroll. E2E 1366x620, 1024x480, 320x568: menu within viewport, End reaches Удалить блок."
+    ],
+    "AUD-10": [
+      "resolved",
+      "scaleIssue: integers -100..100, max>min, <=21 values; server/editor reject; responsive grid; editor keeps 0/negatives. E2E 0-10 at 320 px no overflow, answer submitted; reversed/huge rejected."
+    ],
+    "AUD-11": [
+      "resolved",
+      "Reader header stacks tools above title at <=480px. E2E text-range rects vs button rects at 320/360/430/568x320."
+    ],
+    "AUD-12": [
+      "resolved",
+      "verseCoverage compares with ref range: leading/internal/trailing gaps, compound numbers, duplicates, non-numeric, multi-chapter notes. Unit + E2E (2-20 of 3:1-21 -> нет стихов 1, 21)."
+    ],
+    "AUD-13": [
+      "resolved",
+      "useLive probe: terminal 404/410 (participant) and 401/404 (leader) stop retries; clear state with retry/login/join actions; live region updated. E2E: deleted session after 6.5s, leader cookie expiry."
+    ],
+    "AUD-14": [
+      "resolved",
+      "storage.set returns success; memory fallback; reflection shows saved/saving/memory-only with copy. E2E quota-throwing setItem, reader open/close keeps text; normal save survives reload."
+    ],
+    "AUD-15": [
+      "resolved",
+      "MediaForm: role, focus, auto-detected size, VTT upload/URL, transcript; VTT upload validated and served text/vtt; projector video gets track. E2E create via UI, export JSON, phone track+transcript, playback+seek in Chromium and WebKit."
+    ],
+    "AUD-16": [
+      "resolved",
+      "publicBlock adds provenance for scripture only. Unit (core + reveal) and E2E live view."
+    ],
+    "AUD-17": [
+      "resolved",
+      "Notice: «Ответить можно, пока ведущий не закроет приём», switches to closed state; no focus steal. E2E."
+    ],
+    "AUD-18": [
+      "resolved",
+      "Route focus hands off to replaced #main only if focus fell to body, 15 s window, stops on pointer. E2E 400 ms delayed GET; typing afterwards keeps focus."
+    ],
+    "AUD-19": [
+      "resolved",
+      "Reduced-motion block moved after base rules; spinner pulses instead of rotating. E2E computed animation for menu, dialog, toast, spinner."
+    ]
+  },
+  "limitations": [
+    "Desktop Chromium/WebKit with mobile viewport emulation; no physical iPhone, virtual keyboard or VoiceOver run",
+    "Zoom checked as CSS-viewport reflow (existing mobile.spec); not native browser zoom",
+    "Cover image remains 458x200 — no higher-resolution source available",
+    "Range/HEAD now supported; playback+seek verified with a 3 s H.264 fixture in Chromium and WebKit only",
+    "Local timings are development-machine observations, not production Web Vitals"
+  ]
+}

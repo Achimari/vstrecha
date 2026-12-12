@@ -1,0 +1,15 @@
+{
+  "desktop": {
+    "width": 1366,
+    "scrollWidth": 1366,
+    "findings": 19,
+    "brokenImages": 0
+  },
+  "mobile": {
+    "width": 390,
+    "scrollWidth": 390
+  },
+  "searchMatches": 1,
+  "localLinksChecked": 88,
+  "errors": []
+}

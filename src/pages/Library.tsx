@@ -1,13 +1,13 @@
 // Библиотека встреч: поиск, фильтры, действия, живые и завершённые сессии.
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { api, download } from '../lib/api.ts';
-import { Link, navigate } from '../lib/router.tsx';
+import { api, download, storage } from '../lib/api.ts';
+import { Link, navigate, useTitle } from '../lib/router.tsx';
 import { blankMeeting, type Meeting } from '../../shared/schema.ts';
 import { importText, exportMarkdown } from '../../shared/markdown.ts';
 import { themeVars } from '../stage/Stage.tsx';
 import { Topbar } from '../ui/Topbar.tsx';
 import { Icon } from '../ui/icons.tsx';
-import { Menu, Dialog, confirmDialog, toast, toastError, fmtDate } from '../ui/kit.tsx';
+import { Menu, Dialog, PageState, confirmDialog, toast, toastError, fmtDate } from '../ui/kit.tsx';
 import { plural } from '../activities/Results.tsx';
 
 type Summary = Omit<Meeting, 'sections' | 'source'> & { sections: number; blocks: number; responses: number; reflections: number; visuals: number; live: string[] };
@@ -20,19 +20,27 @@ export async function startMeeting(meetingId: string, fresh = false) {
   } catch (e) { toastError(e); }
 }
 
+type Filters = { q: string; topic: string; book: string; series: string; status: string; archived: boolean };
+const NO_FILTERS: Filters = { q: '', topic: '', book: '', series: '', status: '', archived: false };
+const FILTERS_KEY = 'vs:lib-filters';
+
 export function Library() {
   const [list, setList] = useState<Summary[] | null>(null);
+  const [loadErr, setLoadErr] = useState<unknown>(null);
   const [sessions, setSessions] = useState<SessionRow[]>([]);
-  const [q, setQ] = useState('');
-  const [topic, setTopic] = useState('');
-  const [book, setBook] = useState('');
-  const [series, setSeries] = useState('');
-  const [status, setStatus] = useState('');
-  const [archived, setArchived] = useState(false);
+  // Поиск и фильтры переживают переход к встрече и обратно (в пределах вкладки).
+  const [f, setF] = useState<Filters>(() => ({ ...NO_FILTERS, ...(() => { try { return JSON.parse(sessionStorage.getItem(FILTERS_KEY) ?? '{}'); } catch { return {}; } })() }));
+  useEffect(() => { try { sessionStorage.setItem(FILTERS_KEY, JSON.stringify(f)); } catch { /* приватный режим */ } }, [f]);
+  const set = <K extends keyof Filters>(k: K, v: Filters[K]) => setF((x) => ({ ...x, [k]: v }));
+  const { q, topic, book, series, status, archived } = f;
+  const active = [q, topic, book, series, status].filter(Boolean).length;
+  const [filtersOpen, setFiltersOpen] = useState(() => storage.get('vs:lib-filters-open', false));
   const [creating, setCreating] = useState(false);
+  useTitle('Библиотека встреч');
 
   const load = () => {
-    api<Summary[]>('/meetings').then(setList).catch(toastError);
+    setLoadErr(null);
+    api<Summary[]>('/meetings').then(setList).catch((e) => { setList(null); setLoadErr(e); });
     api<SessionRow[]>('/sessions').then(setSessions).catch(() => {});
   };
   useEffect(load, []);
@@ -49,6 +57,8 @@ export function Library() {
     (!q || [m.title, m.ref, m.summary, m.bigIdea, m.series, ...m.topics].join(' ').toLowerCase().includes(q.toLowerCase())));
 
   const act = async (fn: () => Promise<unknown>, msg?: string) => { try { await fn(); if (msg) toast(msg); load(); } catch (e) { toastError(e); } };
+  const reset = () => setF((x) => ({ ...NO_FILTERS, archived: x.archived }));
+  const archivedTotal = (list ?? []).filter((m) => m.archived).length;
   const full = (id: string) => api<Meeting>(`/meetings/${id}`);
 
   const live = sessions.filter((s) => s.status !== 'ended');
@@ -56,8 +66,8 @@ export function Library() {
 
   return (
     <>
-      <Topbar><button className="btn btn-primary" onClick={() => setCreating(true)}><Icon name="plus" />Создать встречу</button></Topbar>
-      <main className="page">
+      <Topbar><button className="btn btn-primary" onClick={() => setCreating(true)}><Icon name="plus" />Создать<span className="tb-wide-inline"> встречу</span></button></Topbar>
+      <main className="page" id="main" tabIndex={-1}>
         {live.length > 0 && (
           <section className="live-sessions" aria-label="Идущие встречи">
             {live.map((s) => (
@@ -77,26 +87,36 @@ export function Library() {
             <h1>Подготовленные встречи</h1>
           </div>
           <div className="seg" role="group" aria-label="Архив">
-            <button aria-pressed={!archived} onClick={() => setArchived(false)}>Активные</button>
-            <button aria-pressed={archived} onClick={() => setArchived(true)}>Архив</button>
+            <button aria-pressed={!archived} onClick={() => set('archived', false)}>Активные</button>
+            <button aria-pressed={archived} onClick={() => set('archived', true)}>Архив</button>
           </div>
         </div>
 
         <div className="lib-tools">
-          <label className="search"><Icon name="search" /><input className="input" placeholder="Поиск по названию, отрывку, мысли" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Поиск" /></label>
-          <select className="select" value={topic} onChange={(e) => setTopic(e.target.value)} aria-label="Тема"><option value="">Все темы</option>{opts.topics.map((t) => <option key={t}>{t}</option>)}</select>
-          <select className="select" value={book} onChange={(e) => setBook(e.target.value)} aria-label="Книга Библии"><option value="">Все книги</option>{opts.books.map((t) => <option key={t}>{t}</option>)}</select>
-          <select className="select" value={series} onChange={(e) => setSeries(e.target.value)} aria-label="Серия"><option value="">Все серии</option>{opts.series.map((t) => <option key={t}>{t}</option>)}</select>
-          <select className="select" value={status} onChange={(e) => setStatus(e.target.value)} aria-label="Статус"><option value="">Любой статус</option><option value="ready">Готова</option><option value="draft">Черновик</option></select>
+          <label className="search"><Icon name="search" /><input className="input" type="search" placeholder="Поиск по названию, отрывку, мысли" value={q} onChange={(e) => set('q', e.target.value)} aria-label="Поиск" /></label>
+          <button className="btn lib-filters-toggle" aria-expanded={filtersOpen} aria-controls="lib-filters"
+            onClick={() => { setFiltersOpen(!filtersOpen); storage.set('vs:lib-filters-open', !filtersOpen); }}>
+            <Icon name={filtersOpen ? 'up' : 'down'} size={13} />Фильтры{active - (q ? 1 : 0) > 0 && <span className="tag tag-accent">{active - (q ? 1 : 0)}</span>}
+          </button>
+          <div className={`lib-filters ${filtersOpen ? 'open' : ''}`} id="lib-filters" role="group" aria-label="Фильтры">
+            <select className="select" value={topic} onChange={(e) => set('topic', e.target.value)} aria-label="Тема"><option value="">Все темы</option>{opts.topics.map((t) => <option key={t}>{t}</option>)}</select>
+            <select className="select" value={book} onChange={(e) => set('book', e.target.value)} aria-label="Книга Библии"><option value="">Все книги</option>{opts.books.map((t) => <option key={t}>{t}</option>)}</select>
+            <select className="select" value={series} onChange={(e) => set('series', e.target.value)} aria-label="Серия"><option value="">Все серии</option>{opts.series.map((t) => <option key={t}>{t}</option>)}</select>
+            <select className="select" value={status} onChange={(e) => set('status', e.target.value)} aria-label="Статус"><option value="">Любой статус</option><option value="ready">Готова</option><option value="draft">Черновик</option></select>
+          </div>
+          {active > 0 && <button className="btn btn-ghost" onClick={reset}><Icon name="x" size={13} />Сбросить фильтры</button>}
         </div>
 
+        {!list && <PageState error={loadErr} onRetry={load} what="встречи" back={false} />}
         {list && shown.length === 0 && (
-          <div className="empty">
+          <div className="empty" role="status">
             {list.length === 0 ? <>В библиотеке пока нет встреч.<br /><button className="btn btn-primary" style={{ marginTop: 16 }} onClick={() => setCreating(true)}>Создать первую встречу</button></>
-              : archived ? 'В архиве пусто.' : 'Ничего не найдено. Измените поиск или фильтры.'}
+              : active > 0 ? <>Ничего не найдено по поиску и фильтрам{archived ? ' в архиве' : ''}.<br /><button className="btn" style={{ marginTop: 16 }} onClick={reset}>Сбросить фильтры</button></>
+              : archived ? (archivedTotal ? 'Ничего не найдено.' : 'В архиве пусто.') : 'Все встречи в архиве.'}
           </div>
         )}
 
+        <h2 className="sr-only">{archived ? 'Встречи в архиве' : 'Активные встречи'}{list ? `: ${shown.length}` : ''}</h2>
         <div className="lib-grid">
           {shown.map((m) => (
             <article key={m.id} className={`mcard ${m.archived ? 'archived' : ''}`}>
@@ -120,7 +140,7 @@ export function Library() {
                 <Link to={`/m/${m.id}`} className="btn btn-sm btn-ghost btn-icon" aria-label="Конспект" title="Конспект: чтение и печать"><Icon name="doc" size={15} /></Link>
                 <Link to={`/edit/${m.id}`} className="btn btn-sm btn-ghost btn-icon" aria-label="Редактировать" title="Редактировать"><Icon name="edit" size={15} /></Link>
                 <Link to={`/preview/${m.id}`} className="btn btn-sm btn-ghost btn-icon" aria-label="Предпросмотр" title="Предпросмотр презентации"><Icon name="eye" size={15} /></Link>
-                <Menu trigger={(open) => <button className="btn btn-sm btn-ghost btn-icon" onClick={open} aria-label="Ещё действия"><Icon name="more" /></button>}>
+                <Menu label={`Действия: ${m.title}`} trigger={(open) => <button className="btn btn-sm btn-ghost btn-icon" onClick={open} aria-label="Ещё действия"><Icon name="more" /></button>}>
                   {(close) => (
                     <>
                       <button onClick={() => { close(); act(() => api(`/meetings/${m.id}/duplicate`, { body: {} }), 'Копия создана'); }}><Icon name="copy" />Дублировать</button>
@@ -174,8 +194,12 @@ function CreateDialog({ open, onClose }: { open: boolean; onClose: () => void })
   const [title, setTitle] = useState('');
   const [text, setText] = useState('');
   const [mode, setMode] = useState<'blank' | 'import'>('blank');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
   const file = useRef<HTMLInputElement>(null);
   const create = async () => {
+    if (busy) return;
+    setBusy(true); setErr('');
     try {
       const m = mode === 'blank' ? blankMeeting(title.trim() || 'Новая встреча') : importText(text);
       if (mode === 'import' && title.trim()) m.title = title.trim();
@@ -183,13 +207,13 @@ function CreateDialog({ open, onClose }: { open: boolean; onClose: () => void })
       onClose(); setText(''); setTitle('');
       toast(mode === 'import' ? 'Конспект импортирован. Исходный текст сохранён во вкладке «Исходник».' : 'Встреча создана');
       navigate(`/edit/${saved.id}`);
-    } catch (e) { toastError(e instanceof SyntaxError ? new Error('Не удалось разобрать JSON') : e); }
+    } catch (e) { setErr(e instanceof SyntaxError ? 'Не удалось разобрать JSON' : (e as Error).message); } finally { setBusy(false); }
   };
   return (
-    <Dialog open={open} onClose={onClose} wide>
+    <Dialog open={open} onClose={onClose} wide label="Создать встречу">
       <div className="dialog-body">
-        <h3>Создать встречу</h3>
-        <div className="seg" role="group">
+        <h2 className="dialog-title">Создать встречу</h2>
+        <div className="seg" role="group" aria-label="Способ создания">
           <button aria-pressed={mode === 'blank'} onClick={() => setMode('blank')}>Пустая встреча</button>
           <button aria-pressed={mode === 'import'} onClick={() => setMode('import')}>Импорт конспекта</button>
         </div>
@@ -197,19 +221,21 @@ function CreateDialog({ open, onClose }: { open: boolean; onClose: () => void })
         {mode === 'import' && (
           <>
             <label className="field"><span>Текст конспекта, Markdown или JSON встречи</span>
-              <textarea className="textarea" style={{ minHeight: 260, fontFamily: 'var(--font-mono)', fontSize: 12.5 }} value={text} onChange={(e) => setText(e.target.value)} placeholder="Вставьте конспект…" />
+              <textarea className="textarea import-text" value={text} onChange={(e) => { setText(e.target.value); setErr(''); }} placeholder="Вставьте конспект…"
+                aria-describedby="import-help" aria-invalid={!!err || undefined} />
             </label>
-            <div className="row">
+            <div className="import-file">
               <button className="btn btn-sm" onClick={() => file.current?.click()}><Icon name="upload" size={14} />Загрузить файл (.md, .txt, .json)</button>
               <input ref={file} type="file" accept=".md,.txt,.json,.markdown" hidden onChange={async (e) => { const f = e.target.files?.[0]; if (f) setText(await f.text()); e.target.value = ''; }} />
-              <span className="muted" style={{ fontSize: 12.5 }}>Исходный текст сохранится целиком, ничего не удаляется.</span>
+              <span className="muted" id="import-help">Исходный текст сохранится целиком, ничего не удаляется.</span>
             </div>
           </>
         )}
+        {err && <p className="form-error" role="alert">{err}</p>}
       </div>
       <div className="dialog-actions">
         <button className="btn btn-ghost" onClick={onClose}>Отмена</button>
-        <button className="btn btn-primary" disabled={mode === 'import' && !text.trim()} onClick={create}>{mode === 'import' ? 'Импортировать' : 'Создать'}</button>
+        <button className="btn btn-primary" disabled={(mode === 'import' && !text.trim()) || busy} onClick={create}>{busy ? 'Создаём…' : mode === 'import' ? 'Импортировать' : 'Создать'}</button>
       </div>
     </Dialog>
   );

@@ -1,0 +1,118 @@
+{
+  "checks": {
+    "longMenu": {
+      "top": 438.5,
+      "bottom": 810,
+      "viewportHeight": 620,
+      "clipBottom": 620,
+      "items": [
+        {
+          "text": "Переместить выше",
+          "y": 442.5,
+          "bottom": 472.5,
+          "h": 30
+        },
+        {
+          "text": "Переместить ниже",
+          "y": 472.5,
+          "bottom": 502.5,
+          "h": 30
+        },
+        {
+          "text": "Дублировать",
+          "y": 502.5,
+          "bottom": 532.5,
+          "h": 30
+        },
+        {
+          "text": "Вступление: можно ли верить своим глазам?",
+          "y": 557,
+          "bottom": 587,
+          "h": 30
+        },
+        {
+          "text": "Блок первый: а если моя правда — неправда?",
+          "y": 587,
+          "bottom": 617,
+          "h": 30
+        },
+        {
+          "text": "Блок второй: когда плюс становится минусом",
+          "y": 617,
+          "bottom": 647,
+          "h": 30
+        },
+        {
+          "text": "Блок третий: Христос — цель или средство?",
+          "y": 647,
+          "bottom": 677,
+          "h": 30
+        },
+        {
+          "text": "Блок четвёртый: куда направлена моя жизнь?",
+          "y": 677,
+          "bottom": 707,
+          "h": 30
+        },
+        {
+          "text": "Блок пятый: а если правда невыгодна?",
+          "y": 707,
+          "bottom": 737,
+          "h": 30
+        },
+        {
+          "text": "Итоговая дискуссия: «В чём правда, брат?»",
+          "y": 737,
+          "bottom": 767,
+          "h": 30
+        },
+        {
+          "text": "Удалить блок",
+          "y": 776,
+          "bottom": 806,
+          "h": 30
+        }
+      ]
+    },
+    "deleteBlock": {
+      "before": 55,
+      "afterUI": 54,
+      "afterServer": 54,
+      "dialog": 0,
+      "undoAction": 0
+    },
+    "routeFocus": {
+      "whileLoading": "main",
+      "afterLoading": {
+        "tag": "BODY",
+        "id": ""
+      }
+    },
+    "access": {
+      "/api/meetings": 401,
+      "/api/sessions": 401,
+      "/api/meetings/v-chem-pravda-brat": 401
+    },
+    "localPerformance": {
+      "navigation": [
+        {
+          "responseEnd": 1.5,
+          "domContentLoaded": 38.5,
+          "load": 38.5
+        }
+      ],
+      "paint": [
+        {
+          "name": "first-paint",
+          "start": 12
+        },
+        {
+          "name": "first-contentful-paint",
+          "start": 84
+        }
+      ],
+      "resourceCount": 12,
+      "resourceTransferBytes": 851759
+    }
+  }
+}
