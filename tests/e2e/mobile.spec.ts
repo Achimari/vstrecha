@@ -1,5 +1,6 @@
 // Телефон и узкие экраны: читалка Библии, прокрутка заданий, сохранение правок, ширины, клавиатура, сбои, медиа, приватность.
 import { test, expect, devices, type Page, type Browser } from '@playwright/test';
+import type { Meeting } from '../../shared/schema.ts';
 
 const MID = 'v-chem-pravda-brat';
 const SHOTS = process.env.SHOTS;
@@ -27,6 +28,58 @@ const noHScroll = (p: Page) => p.evaluate(() => document.documentElement.scrollW
 const reader = (p: Page) => p.locator('dialog.reader');
 // Нажатие пальцем не прокручивает страницу; click() Playwright сначала прокручивает липкую шапку «в вид» — там, где меряем прокрутку, нажимаем из страницы.
 const tapBible = (p: Page) => p.locator('.ph-bible').evaluate((e: HTMLElement) => e.click());
+
+test('вопросы для дискуссии и по Писанию: «Презентация и участники» показывает текущий вопрос на телефоне', async ({ page: leader, browser, context }) => {
+  await login(leader);
+  const m: Meeting = await (await leader.request.post(`/api/meetings/${MID}/duplicate`)).json();
+  let code: string | undefined;
+  let p: Page | undefined;
+  try {
+    const questions = m.sections.flatMap((s) => s.blocks).filter((b) => ['b1-warmup', 'b2-tq'].includes(b.id));
+    expect(questions).toHaveLength(2);
+    for (const b of questions) b.visibility = 'both';
+    expect((await leader.request.put(`/api/meetings/${m.id}`, { data: m })).ok()).toBe(true);
+    code = (await (await leader.request.post('/api/sessions', { data: { meetingId: m.id, fresh: true } })).json()).code;
+    const screen = await context.newPage();
+    await screen.goto(`/screen/${code}`);
+    p = await phone(browser, code!, 'Читатель', { viewport: { width: 320, height: 740 } });
+    const main = p.locator('.ph-main');
+    await cmd(leader, code!, { type: 'start' });
+
+    for (const b of questions) {
+      await cmd(leader, code!, { type: 'show', blockId: b.id });
+      await expect(screen.locator('.layer.in .q-text')).toHaveText(b.items![0]);
+      await expect(main.locator('.ph-question')).toHaveText(b.items![0]);
+      await expect(main).not.toContainText(b.items![1]);
+      expect(await noHScroll(p)).toBe(true);
+
+      await cmd(leader, code!, { type: 'navigate', delta: 1 });
+      await expect(screen.locator('.layer.in .q-text')).toHaveText(b.items![1]);
+      await expect(main.locator('.ph-question')).toHaveText(b.items![1]);
+      await expect(main).not.toContainText(b.items![2]);
+
+      // История на телефоне не переключает проектор; возврат к эфиру показывает текущий вопрос.
+      const before = await rev(leader, code!);
+      await p.getByRole('button', { name: '← Назад' }).click();
+      await expect(main.locator('.ph-question')).toHaveText(b.items![0]);
+      await expect(main).toContainText('Было на экране');
+      expect(await rev(leader, code!)).toBe(before);
+      await expect(screen.locator('.layer.in .q-text')).toHaveText(b.items![1]);
+      await p.getByRole('button', { name: 'К текущему' }).click();
+      await expect(main.locator('.ph-question')).toHaveText(b.items![1]);
+
+      await cmd(leader, code!, { type: 'navigate', delta: -1 });
+      await expect(main.locator('.ph-question')).toHaveText(b.items![0]);
+      await p.reload();
+      await expect(main.locator('.ph-question')).toHaveText(b.items![0]);
+      await shot(p, `phone-questions-${b.type}`);
+    }
+  } finally {
+    await p?.context().close();
+    if (code) await leader.request.delete(`/api/live/${code}`);
+    await leader.request.delete(`/api/meetings/${m.id}`);
+  }
+});
 
 test('читалка: доступна в ожидании, в эфире, в задании, на паузе и после конца; Назад закрывает; черновик и прокрутка целы', async ({ page: leader, browser }) => {
   await login(leader);

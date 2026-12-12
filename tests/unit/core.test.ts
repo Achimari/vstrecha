@@ -47,6 +47,38 @@ test('основная мысль скрыта до раскрытия; буду
   assert.deepEqual(toParticipant(s, 'p1').block, null); // вопросы — только на экране
 });
 
+for (const id of ['b1-warmup', 'b2-tq']) {
+  for (const [visibility, screen, phone] of [
+    ['both', true, true], ['participants', false, true], ['on-action', true, true],
+    ['screen', true, false], ['leader', false, false],
+  ] as const) {
+    test(`${id} (${visibility}): проекции получают только текущий вопрос согласно видимости`, () => {
+      const s = fresh();
+      const b = findBlock(s.meeting, id)!;
+      b.visibility = visibility;
+      b.body = 'Закрытая заметка ведущего о вопросах';
+      applyCommand(s, { type: 'show', blockId: id }, 0);
+
+      // Первый вопрос выбирается автоматически; затем ведущий переключает вперёд и назад.
+      for (const index of [0, 2, 1]) {
+        if (index !== 0) applyCommand(s, { type: 'item', index }, 0);
+        const scr = toScreen(s, 0, join).block;
+        const ph = toParticipant(s, 'p1').block;
+        assert.deepEqual(scr?.items ?? null, screen ? [b.items![index]] : null);
+        assert.deepEqual(ph?.items ?? null, phone ? [b.items![index]] : null);
+        for (const view of [scr, ph]) {
+          if (!view) continue;
+          assert.equal(view.body, '');
+          assert.equal(view.sources, undefined);
+        }
+      }
+
+      applyCommand(s, { type: 'phones', on: false }, 0);
+      assert.equal(toParticipant(s, 'p1').block, null);
+    });
+  }
+}
+
 test('ответы: проверка, защита от повтора, закрытый приём, раунды до/после', () => {
   const s = fresh();
   applyCommand(s, { type: 'activity', blockId: 'b3-sort', action: 'open' }, 0);

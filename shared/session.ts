@@ -413,13 +413,13 @@ export interface Join { code: string; url: string }
  * Визуальный компонент — только параметры, раскрытые на текущем шаге (revealVisual); повреждённый — без схемы.
  * provenance Писания — честная пометка о переводе, публичная по назначению.
  */
-export function publicBlock(b: Block, s: Pick<SessionState, 'stage' | 'runs'>, forPhones = false): Block {
+export function publicBlock(b: Block, s: Pick<SessionState, 'stage' | 'runs'>): Block {
   const run = s.runs[b.id];
   const st = s.stage.blockId === b.id ? s.stage : { item: null, step: 0, visual: {} };
   const vprops = b.visual ? revealVisual(b.visual, st.step, st.visual) : null;
   const r = reveal(b, st.step);
   const items = !b.items ? undefined
-    : ONE_ITEM_TYPES.includes(b.type) ? (forPhones ? [] : st.item != null && b.items[st.item] != null ? [b.items[st.item]] : [])
+    : ONE_ITEM_TYPES.includes(b.type) ? (st.item != null && b.items[st.item] != null ? [b.items[st.item]] : [])
     : b.items.slice(0, r.items);
   const hide = r.concealed;
   return {
@@ -593,7 +593,7 @@ export function toParticipant(s: SessionState, pid: string): ParticipantView {
   return {
     status: s.status, mode: s.mode,
     meta: { title: s.meeting.title, ref: s.meeting.ref, theme: s.meeting.theme, outlineCount: outlineCount(s.meeting), passage: !!mainPassageBlock(s.meeting) },
-    block: visible ? publicBlock(visible, s, true) : null, run,
+    block: visible ? publicBlock(visible, s) : null, run,
     nick: s.participants[pid]?.nick, rev: s.rev, step: s.stage.kind === 'block' ? s.stage.step : 0,
     history: { rev: s.historyRev ?? 0, live: liveKey(s) },
   };
