@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { api, useLive, storage, ApiError } from '../lib/api.ts';
 import { navigate } from '../lib/router.tsx';
-import type { HistoryItem, ParticipantView, Passage } from '../../shared/session.ts';
+import { compareState, type HistoryItem, type ItemInfo, type ParticipantView, type Passage, type ScriptureFocus, type SectionInfo } from '../../shared/session.ts';
 import { ACTIVITY_LABELS, ONE_ITEM_TYPES, type Activity, type Block, type Theme } from '../../shared/schema.ts';
 import { optionLabels } from '../../shared/activities.ts';
 import { themeVars } from '../stage/Stage.tsx';
@@ -122,8 +122,13 @@ function Welcome({ code, info, onJoined }: { code: string; info: Info; onJoined:
   );
 }
 
-/** Ключ того, что сейчас на экране телефона: от него зависит прокрутка. Голоса и счётчики его не меняют. */
-const blockKey = (v: ParticipantView) => `b:${v.block!.id}:${v.run?.round ?? ''}`;
+/** Ключ того, что сейчас на экране телефона: от него зависит прокрутка. Новый вопрос подборки — новый ключ; голоса и счётчики его не меняют. */
+const blockKey = (v: ParticipantView, b: Block) => `b:${b.id}:${v.run?.round ?? ''}:${v.itemInfo?.index ?? ''}`;
+
+/** Подписи показа: текущий эфир (шаг, раздел, вопрос, страница Писания на экране) или запись истории. */
+interface Shown { step: number; section?: SectionInfo | null; itemInfo?: ItemInfo | null; scripture?: ScriptureFocus | null }
+const liveShown = (v: ParticipantView): Shown => ({ step: v.step, section: v.section, itemInfo: v.itemInfo, scripture: v.scripture });
+const entryShown = (e: HistoryItem): Shown => ({ step: e.step, section: e.section, itemInfo: e.itemInfo });
 
 function Live({ code, token, theme, onToken }: { code: string; token: string; theme: Theme; onToken: (t: string) => void }) {
   // error — окончательный отказ (встреча удалена): повторы прекращены, показанное ранее больше не «в эфире».
@@ -153,6 +158,11 @@ function Live({ code, token, theme, onToken }: { code: string; token: string; th
   const back = () => { const from = pos ?? (liveIdx >= 0 ? liveIdx : hist.length); if (from > 0) { setPos(from - 1); if (pos === null) loadHistory(); } };
   const fwd = () => { if (pos === null) return; const n = pos + 1; setPos(n === liveIdx || n >= hist.length ? null : n); };
   const review = pos !== null && hist[pos] ? hist[pos] : null;
+  // «Сейчас на экране» (слайд только для презентации) — текущий вид с сервера, а не запись истории с максимумом раскрытого.
+  // Из записи берутся только свой ответ и разрешённые итоги.
+  const onScreen: HistoryItem | null = v?.screen
+    ? { ...(liveIdx >= 0 ? hist[liveIdx] : { key: v.screen.id, blockId: v.screen.id, at: 0 }), step: v.step, block: v.screen }
+    : null;
 
   // Библейский текст: загружается один раз из копии встречи в сессии и переживает переподключение.
   const [reading, setReading] = useState(false);
@@ -187,7 +197,7 @@ function Live({ code, token, theme, onToken }: { code: string; token: string; th
   const taskOpen = !!v?.run?.accepting && v.run.mine.length === 0 && !justSent;
 
   /* ---------- Прокрутка по смыслу: новый слайд или задание — с начала, возврат — туда, где были ---------- */
-  const liveView = !v ? 'none' : v.status === 'ended' ? 'ended' : v.status === 'paused' ? 'paused' : v.block ? blockKey(v) : liveIdx >= 0 ? `h:${hist[liveIdx].key}` : 'wait';
+  const liveView = !v ? 'none' : v.status === 'ended' ? 'ended' : v.status === 'paused' ? 'paused' : v.block ? blockKey(v, v.block) : v.screen ? blockKey(v, v.screen) : 'wait';
   const viewKey = review ? `h:${review.key}` : liveView;
   const positions = useRef(new Map<string, number>());
   const lastY = useRef(0);
@@ -269,10 +279,10 @@ function Live({ code, token, theme, onToken }: { code: string; token: string; th
   } else if (v.status === 'ended' && !review) {
     body = <Center kicker={v.meta.title} title="Встреча завершена" text="Спасибо, что были с нами! Библейский текст встречи остаётся доступен."
       action={<button className="ph-btn" onClick={openReader}>Открыть библейский текст</button>} />;
-  } else if (review) body = <ReviewCard e={review} v={v} code={code} />;
+  } else if (review) body = <ReviewCard e={review} v={v} code={code} shown={entryShown(review)} />;
   else if (v.status === 'paused') body = <Center kicker={v.meta.title} title="Небольшая пауза" text="Скоро продолжим. Можно перечитать библейский текст." />;
   else if (v.block) body = <BlockView v={v} code={code} submit={submit} justSent={justSent} draftKey={draftKey} />;
-  else if (liveIdx >= 0) body = <ReviewCard e={hist[liveIdx]} v={v} code={code} live stale={stale} />;
+  else if (onScreen) body = <ReviewCard e={onScreen} v={v} code={code} shown={liveShown(v)} live stale={stale} />;
   else body = <Waiting v={v} />;
 
   return (
@@ -367,15 +377,16 @@ function BlockView({ v, code, submit, justSent, draftKey }: { v: ParticipantView
   const run = v.run;
   const visual = b.visual ? <PhoneVisual b={b} step={v.step} run={run} v={v} /> : null;
 
-  if (a?.kind === 'reflection') return <Reflection code={code} id={b.id} heading={b.heading} prompt={a.prompt || b.text || ''} />;
+  const shown = liveShown(v);
+  if (a?.kind === 'reflection') return <ReflectionBlock b={b} code={code} shown={shown} />;
 
   if (!a || a.kind === 'discussion' || !run) {
     return (
       <div className="ph-content">
-        <PublicContent b={b} skipHeading={!!b.visual && !!VISUALS[b.visual.key]?.phoneHeading} />
-        {a?.kind === 'discussion' && <p className="ph-text">{a.prompt}</p>}
+        <PublicContent b={b} shown={shown} skipHeading={!!b.visual && !!VISUALS[b.visual.key]?.phoneHeading} />
+        <DiscussionPrompt b={b} />
         {visual}
-        {(a?.kind === 'discussion' || !b.verses) && <p className="ph-muted">Обсуждаем вслух.</p>}
+        {(a?.kind === 'discussion' || ONE_ITEM_TYPES.includes(b.type)) && <p className="ph-muted">Обсуждаем вслух.</p>}
       </div>
     );
   }
@@ -410,37 +421,94 @@ function BlockView({ v, code, submit, justSent, draftKey }: { v: ParticipantView
   );
 }
 
-/** Публичное содержимое блока (то, что было на экране): заголовок, Писание, вопрос, медиа, мысль. */
-function PublicContent({ b, skipHeading }: { b: Block; skipHeading?: boolean }) {
+/**
+ * Публичное содержимое блока (то, что на экране): заголовок, Писание, вопрос, медиа, мысль, сравнение.
+ * Раскрытие — только из публичной проекции и shared-правил (compareState, scriptureFocus), без своих порогов.
+ */
+function PublicContent({ b, shown, skipHeading }: { b: Block; shown: Shown; skipHeading?: boolean }) {
   const q = ONE_ITEM_TYPES.includes(b.type) ? b.items?.[0] : undefined;
+  // Заголовок раздела и заключение до финального вопроса — главный заголовок, как на экране; остальное — подпись.
+  const title = b.type === 'heading' || (b.type === 'conclusion' && !b.text);
+  const kicker = [b.type === 'heading' && shown.section ? `Раздел ${shown.section.index + 1} из ${shown.section.total}` : title ? '' : b.heading,
+    q && shown.itemInfo ? `Вопрос ${shown.itemInfo.index + 1} из ${shown.itemInfo.total}` : ''].filter(Boolean).join(' · ');
+  const cmp = b.compare && compareState(b, shown.step);
   return (
     <>
-      {b.heading && !skipHeading && <span className="ph-kicker">{b.heading}</span>}
+      {kicker && !skipHeading && <span className="ph-kicker">{kicker}</span>}
+      {title && b.heading && !skipHeading && <h1 className="ph-heading">{b.heading}</h1>}
       {b.ref && !skipHeading && <span className="ph-ref">{b.ref}</span>}
       {q && <h1 className="ph-question">{q}</h1>}
       {b.media?.url && !skipHeading && <PhoneMedia media={b.media} heading={b.heading} />}
-      {b.verses && (
-        <div className="ph-scripture">
-          {b.verses.map((x) => <p key={x.n}><sup>{x.n}</sup>{x.text}</p>)}
-          {b.provenance && <p className="ph-src">{b.provenance}</p>}
-        </div>
-      )}
+      {b.verses && <Verses b={b} focus={shown.scripture} />}
       {!q && !!b.items?.length && <ul className="ph-items">{b.items.map((it, i) => <li key={i}>{it}</li>)}</ul>}
       {b.text && <p className={b.type === 'big-idea' || b.type === 'conclusion' ? 'ph-idea' : 'ph-text'}>{b.text}</p>}
-      {b.compare && <div className="ph-compare">{[b.compare.left, b.compare.right].map((c) => <div key={c.title}><b>{c.title}</b>{c.text && <p>{c.text}</p>}{c.items && <ul>{c.items.map((x) => <li key={x}>{x}</li>)}</ul>}</div>)}</div>}
+      {b.compare && cmp && (
+        <div className="ph-compare">
+          {([[b.compare.left, cmp.left], [b.compare.right, cmp.right]] as const).map(([c, on], i) => (
+            <div key={i} className={on ? 'on' : 'next'} data-side={i ? 'right' : 'left'}>
+              {!on && <small className="ph-next">Следом на экране</small>}
+              <b>{c.title}</b>{c.text && <p>{c.text}</p>}{c.items && <ul>{c.items.map((x) => <li key={x}>{x}</li>)}</ul>}
+            </div>
+          ))}
+        </div>
+      )}
     </>
   );
 }
 
+/**
+ * Весь отрывок для чтения на телефоне; стихи, которые сейчас на экране, отмечены.
+ * Прокрутка к ним — только по кнопке: читающего не уводим с места.
+ */
+function Verses({ b, focus }: { b: Block; focus?: ScriptureFocus | null }) {
+  const box = useRef<HTMLDivElement>(null);
+  const on = new Set(focus?.on ?? []);
+  const vs = b.verses!;
+  const first = vs[focus?.on[0] ?? -1], last = vs[focus?.on.at(-1) ?? -1];
+  const where = !first ? '' : focus!.focus != null ? `ст. ${first.n}`
+    : `${first === last ? `ст. ${first.n}` : `ст. ${first.n}–${last.n}`}${focus!.pages > 1 ? ` · страница ${focus!.page + 1} из ${focus!.pages}` : ''}`;
+  return (
+    <div className="ph-scripture" ref={box}>
+      {where && (
+        <p className="ph-onscreen" role="status">
+          <span>На экране: {where}</span>
+          <button type="button" className="ph-link" onClick={() => box.current?.querySelector('.on')?.scrollIntoView({ block: 'center', behavior: 'smooth' })}>Показать</button>
+        </p>
+      )}
+      {vs.map((x, i) => <p key={x.n} className={on.has(i) ? 'on' : undefined}><sup>{x.n}</sup>{x.text}</p>)}
+      {b.provenance && <p className="ph-src">{b.provenance}</p>}
+    </div>
+  );
+}
+
+/** Вопрос обсуждения — если он не повторяет уже показанный текст блока. */
+const DiscussionPrompt = ({ b }: { b: Block }) =>
+  b.activity?.kind === 'discussion' && b.activity.prompt && b.activity.prompt !== b.text ? <p className="ph-text">{b.activity.prompt}</p> : null;
+
+/**
+ * Блок с личным размышлением: раскрытое вступление (пункты) сохраняется, вопрос и поле появляются на его шаге.
+ * Без вопроса (ещё не раскрыт) — только показанное на экране.
+ */
+function ReflectionBlock({ b, code, shown }: { b: Block; code: string; shown: Shown }) {
+  const prompt = b.activity?.prompt || b.text || '';
+  if (!prompt) return <div className="ph-content"><PublicContent b={b} shown={shown} /></div>;
+  return (
+    <Reflection code={code} id={b.id} heading={b.heading} prompt={prompt}>
+      {!!b.items?.length && <ul className="ph-items">{b.items.map((it, i) => <li key={i}>{it}</li>)}</ul>}
+      {b.text && b.text !== prompt && <p className="ph-text">{b.text}</p>}
+    </Reflection>
+  );
+}
+
 /** Ранее показанный слайд или текущий слайд «только для экрана». Только чтение: отсюда нельзя ответить или изменить ответ. */
-function ReviewCard({ e, v, code, live, stale }: { e: HistoryItem; v: ParticipantView; code: string; live?: boolean; stale?: boolean }) {
+function ReviewCard({ e, v, code, shown, live, stale }: { e: HistoryItem; v: ParticipantView; code: string; shown: Shown; live?: boolean; stale?: boolean }) {
   const b = e.block;
   const a = b.activity;
   const kicker = live ? <span className={`ph-badge live ${stale ? 'stale' : ''}`}>{stale ? 'Последнее известное · нет связи' : 'Сейчас на экране'}</span> : <span className="ph-badge">Было на экране</span>;
-  if (a?.kind === 'reflection') return <div className="ph-review">{kicker}<Reflection code={code} id={b.id} heading={b.heading} prompt={a.prompt || b.text || ''} /></div>;
+  if (a?.kind === 'reflection') return <div className="ph-review">{kicker}<ReflectionBlock b={b} code={code} shown={shown} /></div>;
   const def = b.visual && VISUALS[b.visual.key];
-  // Текущий слайд — в нынешнем состоянии (шаг назад тоже виден); запись истории — как была раскрыта.
-  const visual = b.visual ? <PhoneVisual b={b} step={live ? Math.min(v.step, e.step) : e.step} run={null} v={v} /> : null;
+  // Текущий слайд — в нынешнем виде с сервера (шаг назад тоже виден); запись истории — как была раскрыта.
+  const visual = b.visual ? <PhoneVisual b={b} step={shown.step} run={null} v={v} /> : null;
   if (a && a.kind !== 'discussion') {
     return (
       <div className="ph-content ph-review">
@@ -457,9 +525,9 @@ function ReviewCard({ e, v, code, live, stale }: { e: HistoryItem; v: Participan
   return (
     <div className="ph-content ph-review">
       {kicker}
-      {b.visual ? (b.heading && !def?.phoneHeading && <h1 className="ph-question">{b.heading}</h1>) : <PublicContent b={b} />}
+      {b.visual ? (b.heading && !def?.phoneHeading && <h1 className="ph-question">{b.heading}</h1>) : <PublicContent b={b} shown={shown} />}
       {visual}
-      {a?.kind === 'discussion' && <p className="ph-text">{a.prompt}</p>}
+      <DiscussionPrompt b={b} />
     </div>
   );
 }
@@ -481,7 +549,7 @@ function answerText(a: Activity, m: any): string {
  * «Сохранено на этом телефоне» — только если запись в память браузера удалась; иначе честно говорим,
  * что текст живёт лишь в открытой вкладке, и даём его скопировать.
  */
-function Reflection({ code, id, heading, prompt }: { code: string; id: string; heading?: string; prompt: string }) {
+function Reflection({ code, id, heading, prompt, children }: { code: string; id: string; heading?: string; prompt: string; children?: React.ReactNode }) {
   const key = `vs:r:${code}:${id}`;
   const [text, setText] = useState(() => storage.get(key, ''));
   const [saved, setSaved] = useState<'idle' | 'saving' | 'saved' | 'memory'>('idle');
@@ -503,6 +571,7 @@ function Reflection({ code, id, heading, prompt }: { code: string; id: string; h
   return (
     <div className="ph-content">
       <span className="ph-kicker">{heading ?? 'Личное размышление'}</span>
+      {children}
       <h1 className="ph-reflect" id={`${fid}-q`}>{prompt}</h1>
       <label className="ph-field" htmlFor={fid}><span>Ваши мысли (только для вас)</span></label>
       <textarea ref={area} id={fid} className="ph-textarea" rows={6} value={text} onChange={(e) => setText(e.target.value)} placeholder="Можно записать мысли для себя"

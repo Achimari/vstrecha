@@ -315,18 +315,29 @@ function entryKey(s: SessionState, b: Block) {
  * Запоминает показанное на экране в момент показа — той же публичной проекцией, что уходит на проектор.
  * Ничего не восстанавливается из встречи задним числом; голоса, таймер и счётчики записей не создают.
  */
-function capture(s: SessionState, now: number) {
-  if ((s.status !== 'running' && s.status !== 'paused') || s.stage.kind !== 'block' || s.blackout) return;
+/** Блок, который сейчас показан и попадает в историю: идущая встреча, не затемнение, блок публичный. */
+function presented(s: SessionState) {
+  if ((s.status !== 'running' && s.status !== 'paused') || s.stage.kind !== 'block' || s.blackout) return undefined;
   const b = findBlock(s.meeting, s.stage.blockId);
-  if (!b || !(onScreen(b.visibility) || (s.phones && onPhones(b.visibility)))) return;
-  let block = publicBlock(b, s);
-  // «Сколько раскрыто»: шаг, а у Писания — число показанных стихов (страницы до текущей или выделенный стих).
-  let shown = s.stage.step;
-  if (b.type === 'scripture' && block.verses?.length) {
-    const pages = versePages(b);
-    shown = Math.max(s.stage.item ?? -1, pages[Math.min(s.stage.step, pages.length - 1)].at(-1)!) + 1;
-    block = { ...block, verses: block.verses.slice(0, shown) };
-  }
+  return b && (onScreen(b.visibility) || (s.phones && onPhones(b.visibility))) ? b : undefined;
+}
+
+/**
+ * Показанное сейчас — публичной проекцией текущего шага. Писание — только до последнего показанного стиха
+ * (страница до текущей или выделенный стих), будущие страницы не уходят. shown — «сколько раскрыто»: шаг или число стихов.
+ */
+function shownNow(s: SessionState, b: Block): { block: Block; shown: number } {
+  const block = publicBlock(b, s);
+  if (b.type !== 'scripture' || !block.verses?.length) return { block, shown: s.stage.step };
+  const pages = versePages(b);
+  const shown = Math.max(s.stage.item ?? -1, pages[Math.min(s.stage.step, pages.length - 1)].at(-1)!) + 1;
+  return { block: { ...block, verses: block.verses.slice(0, shown) }, shown };
+}
+
+function capture(s: SessionState, now: number) {
+  const b = presented(s);
+  if (!b) return;
+  const { block, shown } = shownNow(s, b);
   const key = entryKey(s, b);
   const list = (s.history ??= []);
   const old = list.find((e) => e.key === key);
@@ -350,12 +361,28 @@ function liveKey(s: SessionState) {
   return s.history?.some((e) => e.key === key) ? key : null;
 }
 
-export type HistoryItem = HistoryEntry & { phase?: Phase; mine?: unknown[]; results?: Results[] | null; labels?: (string | undefined)[] };
+export type SectionInfo = { index: number; total: number; title: string };
+export type ItemInfo = { index: number; total: number };
+export type HistoryItem = HistoryEntry & {
+  phase?: Phase; mine?: unknown[]; results?: Results[] | null; labels?: (string | undefined)[];
+  /** Раздел встречи и номер вопроса подборки — как подписи на экране в момент показа. */
+  section?: SectionInfo | null; itemInfo?: ItemInfo | null;
+};
+
+const sectionInfo = (m: Meeting, id?: string): SectionInfo | null => {
+  const x = sectionOf(m, id);
+  return x && { index: x.index, total: x.total, title: x.title };
+};
+/** «Вопрос 2 из 5» у подборки вопросов. */
+const itemInfoOf = (b: Block, item: number | null): ItemInfo | null =>
+  ONE_ITEM_TYPES.includes(b.type) && item != null ? { index: item, total: b.items?.length ?? 0 } : null;
 
 /** История для конкретного участника: публичные записи + его собственные ответы и безопасные итоги (если разрешены на телефонах). */
 export function historyFor(s: SessionState, pid: string): HistoryItem[] {
-  return (s.history ?? []).map((e) => {
-    const b = findBlock(s.meeting, e.blockId);
+  return (s.history ?? []).map((h) => {
+    const b = findBlock(s.meeting, h.blockId);
+    const item = /#(\d+)$/.exec(h.key);
+    const e: HistoryItem = { ...h, section: sectionInfo(s.meeting, h.blockId), itemInfo: b && item ? itemInfoOf(b, Number(item[1])) : null };
     const run = s.runs[e.blockId];
     const round = e.round !== undefined ? run?.rounds[e.round] : undefined;
     if (!b?.activity || !round) return e;
@@ -404,6 +431,22 @@ export function reveal(b: Block, step: number) {
 }
 export const stepCount = (b?: Block) => (b ? reveal(b, 0).steps : 0);
 
+/**
+ * Стороны сравнения на шаге: true — в фокусе, false — приглушённое превью (на экране — полупрозрачно, содержимое публично).
+ * Полностью скрытое (on-action до раскрытия) убирает сам publicBlock.
+ */
+export const compareState = (b: Pick<Block, 'visibility'>, step: number) =>
+  ({ left: step >= 1 || b.visibility !== 'on-action', right: step >= 2 });
+
+/** Что из Писания сейчас на экране: индексы стихов страницы (или выделенный стих), номер страницы и их число. */
+export interface ScriptureFocus { on: number[]; focus: number | null; page: number; pages: number }
+export function scriptureFocus(b: Block, st: { step: number; item: number | null }): ScriptureFocus {
+  const pages = versePages(b);
+  const page = Math.max(0, Math.min(st.step, pages.length - 1));
+  if (st.item != null && b.verses?.[st.item]) return { on: [st.item], focus: st.item, page, pages: pages.length };
+  return { on: pages[page] ?? [], focus: null, page, pages: pages.length };
+}
+
 /* ---------- Проекции по ролям ---------- */
 
 export interface Join { code: string; url: string }
@@ -422,12 +465,14 @@ export function publicBlock(b: Block, s: Pick<SessionState, 'stage' | 'runs'>): 
     : ONE_ITEM_TYPES.includes(b.type) ? (st.item != null && b.items[st.item] != null ? [b.items[st.item]] : [])
     : b.items.slice(0, r.items);
   const hide = r.concealed;
+  const act = b.activity && publicActivity(b.activity, !!run?.extraShown, run?.rounds[run.round]?.node);
   return {
     id: b.id, type: b.type, visibility: b.visibility, title: '', body: '',
     heading: b.heading, text: hide || !r.text ? undefined : b.text, ref: b.ref,
     verses: hide ? undefined : b.verses, items: hide ? [] : items, compare: hide ? undefined : b.compare,
     media: hide ? undefined : b.media, visual: b.visual && vprops ? { key: b.visual.key, props: vprops } : undefined, sources: undefined,
-    activity: b.activity && publicActivity(b.activity, !!run?.extraShown, run?.rounds[run.round]?.node),
+    // Вопрос размышления или обсуждения — та же кульминация, что text: до раскрытия не уходит и копией в activity.prompt.
+    activity: act && NO_SUBMIT.has(act.kind) && (hide || !r.text) ? { ...act, prompt: '' } : act,
     ...(b.type === 'scripture' && b.provenance && !hide ? { provenance: b.provenance } : {}),
   };
 }
@@ -474,7 +519,7 @@ export function toScreen(s: SessionState, online: number, join: Join): ScreenVie
     stage: s.stage, block: visible ? publicBlock(visible, s) : null, run: visible ? runView(visible, s) : null,
     section: sectionOf(s.meeting, b?.id), online, join, rev: s.rev,
     question: s.questions.find((q) => q.status === 'shown')?.text ?? null,
-    itemInfo: visible && ONE_ITEM_TYPES.includes(visible.type) && s.stage.item != null ? { index: s.stage.item, total: visible.items?.length ?? 0 } : null,
+    itemInfo: visible ? itemInfoOf(visible, s.stage.item) : null,
   };
 }
 
@@ -574,6 +619,13 @@ export interface ParticipantView {
   step: number;
   /** Ревизия истории (меняется только при новой или раскрытой записи) и ключ записи, которая сейчас на экране. */
   history: { rev: number; live: string | null };
+  /**
+   * Слайд «только на презентации», который сейчас на экране, — в его текущем виде (шаг назад снова прячет раскрытое).
+   * Только для чтения; та же проекция, что у проектора, Писание — до показанного стиха. Не путать с записью истории.
+   */
+  screen: Block | null;
+  /** Подписи текущего показа (для block или screen): раздел встречи, номер вопроса, страница или стих Писания на экране. */
+  section: SectionInfo | null; itemInfo: ItemInfo | null; scripture: ScriptureFocus | null;
 }
 
 export function toParticipant(s: SessionState, pid: string): ParticipantView {
@@ -590,12 +642,17 @@ export function toParticipant(s: SessionState, pid: string): ParticipantView {
     const accepting = s.status === 'running' && !NO_SUBMIT.has(visible.activity.kind) && r?.phase === 'open';
     run = { ...v, results: onPh ? v.results : null, mine, prev, resultsOnPhones: onPh, accepting };
   }
+  const shown = visible ?? presented(s);
   return {
     status: s.status, mode: s.mode,
     meta: { title: s.meeting.title, ref: s.meeting.ref, theme: s.meeting.theme, outlineCount: outlineCount(s.meeting), passage: !!mainPassageBlock(s.meeting) },
     block: visible ? publicBlock(visible, s) : null, run,
     nick: s.participants[pid]?.nick, rev: s.rev, step: s.stage.kind === 'block' ? s.stage.step : 0,
     history: { rev: s.historyRev ?? 0, live: liveKey(s) },
+    screen: !visible && shown ? shownNow(s, shown).block : null,
+    section: shown ? sectionInfo(s.meeting, shown.id) : null,
+    itemInfo: shown ? itemInfoOf(shown, s.stage.item) : null,
+    scripture: shown?.type === 'scripture' && shown.verses?.length ? scriptureFocus(shown, s.stage) : null,
   };
 }
 

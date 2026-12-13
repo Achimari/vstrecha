@@ -16,7 +16,7 @@ export default defineConfig({
   },
   projects: [
     { name: 'chromium', use: { ...devices['Desktop Chrome'] } },
-    // Повторная проверка аудита v2 — и в WebKit (движок Safari): меню, читалка, медиа, редактор.
-    { name: 'webkit', use: { ...devices['Desktop Safari'] }, testMatch: /audit-v2\.spec\.ts/ },
+    // Аудит v2 и согласованность телефона с презентацией — и в WebKit (движок Safari).
+    { name: 'webkit', use: { ...devices['Desktop Safari'] }, testMatch: /(audit-v2|parity)\.spec\.ts/ },
   ],
 });

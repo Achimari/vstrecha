@@ -1,0 +1,40 @@
+[
+  {
+    "case": "final-step0",
+    "presentationHasFinalQuestion": false,
+    "phoneHasFinalQuestion": true
+  },
+  {
+    "case": "final-step1",
+    "presentationHasFirstItem": true,
+    "phoneHasFirstItem": false
+  },
+  {
+    "case": "live-history-step-back",
+    "presentationHasFinalText": false,
+    "phoneHasFinalText": true,
+    "phoneBadge": "СЕЙЧАС НА ЭКРАНЕ"
+  },
+  {
+    "case": "generic-section-heading",
+    "presentationHeadingCount": 1,
+    "phoneHeadingCount": 0,
+    "phoneInstruction": "Обсуждаем вслух."
+  },
+  {
+    "case": "compare-step0",
+    "presentationRightEmphasized": false,
+    "presentationRightOpacity": "0.15",
+    "phoneShowsRightNormally": true
+  },
+  {
+    "case": "scripture-page0",
+    "presentationVerseCount": 3,
+    "phoneVerseCount": 21
+  },
+  {
+    "case": "screen-only-current",
+    "phoneBadge": "СЕЙЧАС НА ЭКРАНЕ",
+    "phoneCanReadQuestion": true
+  }
+]

@@ -2,7 +2,7 @@
 // Получает только публичную проекцию (ScreenView) — конспект сюда физически не попадает.
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { AGREE_OPTIONS } from '../../shared/schema.ts';
-import { versePages, newSession, toScreen, type ScreenView, type RunView, type Stage as StageT } from '../../shared/session.ts';
+import { compareState, scriptureFocus, newSession, toScreen, type ScreenView, type RunView, type Stage as StageT } from '../../shared/session.ts';
 import { ACTIVITY_LABELS, type Activity, type Block, type Meeting, type Theme } from '../../shared/schema.ts';
 import { optionLabels } from '../../shared/activities.ts';
 import { Results, plural } from '../activities/Results.tsx';
@@ -187,8 +187,9 @@ function SectionSlide({ view, block }: { view: ScreenView; block: Block }) {
 
 function ScriptureSlide({ block, stage }: { block: Block; stage: StageT }) {
   const verses = block.verses ?? [];
-  if (stage.item != null && verses[stage.item]) {
-    const v = verses[stage.item];
+  const f = scriptureFocus(block, stage);
+  if (f.focus != null) {
+    const v = verses[f.focus];
     return (
       <div className="slide scripture focus">
         <span className="scr-ref">{block.ref?.replace(/:.*/, '')}:{v.n}</span>
@@ -196,8 +197,7 @@ function ScriptureSlide({ block, stage }: { block: Block; stage: StageT }) {
       </div>
     );
   }
-  const pages = versePages(block);
-  const page = pages[Math.min(stage.step, pages.length - 1)] ?? [];
+  const page = f.on;
   const chars = page.reduce((n, i) => n + verses[i].text.length, 0);
   return (
     <div className="slide scripture">
@@ -206,7 +206,7 @@ function ScriptureSlide({ block, stage }: { block: Block; stage: StageT }) {
       <div className="scr-text" style={{ fontSize: fitText('x'.repeat(chars), [[160, 64], [240, 60]], 56) }}>
         {page.map((i) => <p key={i} className="scr-verse"><sup>{verses[i].n}</sup>{verses[i].text}</p>)}
       </div>
-      {pages.length > 1 && <span className="scr-pages">{Math.min(stage.step, pages.length - 1) + 1} / {pages.length}</span>}
+      {f.pages > 1 && <span className="scr-pages">{f.page + 1} / {f.pages}</span>}
     </div>
   );
 }
@@ -311,6 +311,7 @@ function GenericSlide({ block }: { block: Block }) {
 
 function CompareSlide({ block, step }: { block: Block; step: number }) {
   const c = block.compare!;
+  const on = compareState(block, step);
   const side = (s: typeof c.left, on: boolean, cls: string) => (
     <div className={`cmp-side ${cls} ${on ? 'on' : ''}`}>
       <h2>{s.title}</h2>
@@ -321,7 +322,7 @@ function CompareSlide({ block, step }: { block: Block; step: number }) {
   return (
     <div className="slide compare">
       {block.heading && <span className="label">{block.heading}</span>}
-      <div className="cmp">{side(c.left, step >= 1 || block.visibility !== 'on-action', 'l')}<i className="cmp-vs" />{side(c.right, step >= 2, 'r')}</div>
+      <div className="cmp">{side(c.left, on.left, 'l')}<i className="cmp-vs" />{side(c.right, on.right, 'r')}</div>
     </div>
   );
 }
