@@ -58,7 +58,11 @@ export function deleteMeeting(id: string) {
   if (safeId(id) && fs.existsSync(meetingPath(id))) fs.unlinkSync(meetingPath(id));
 }
 
-/** Копирует встречи из content/meetings в данные при первом запуске (удалённые не возвращаются). */
+/**
+ * Копирует встречи из content/meetings в данные при первом запуске (удалённые не возвращаются).
+ * Уже засеянная встреча обновляется, если файл в content/ новее копии (updatedAt): правки из редактора
+ * позже этой даты сохраняются. Заменённая копия остаётся рядом как <id>.json.bak-<время>.
+ */
 export function seedMeetings() {
   const seededFile = path.join(DATA, 'seeded.json');
   const seeded: string[] = fs.existsSync(seededFile) ? readJson(seededFile) : [];
@@ -66,7 +70,15 @@ export function seedMeetings() {
   for (const f of fs.existsSync(src) ? fs.readdirSync(src) : []) {
     if (!f.endsWith('.json')) continue;
     const m = Meeting.parse(readJson(path.join(src, f)));
-    if (seeded.includes(m.id)) continue;
+    if (seeded.includes(m.id)) {
+      const cur = getMeeting(m.id);
+      if (cur && m.updatedAt > cur.updatedAt) {
+        fs.copyFileSync(meetingPath(m.id), `${meetingPath(m.id)}.bak-${Date.now()}`);
+        saveMeeting({ ...m, createdAt: cur.createdAt });
+        console.log(`Обновлена встреча из content/: ${m.title}`);
+      }
+      continue;
+    }
     if (!fs.existsSync(meetingPath(m.id))) saveMeeting(m);
     seeded.push(m.id);
     console.log(`Добавлена встреча из content/: ${m.title}`);
