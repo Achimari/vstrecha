@@ -19,3 +19,16 @@
 Изображения подключены в `content/meetings/v-chem-pravda-brat.json` и в существующей сохранённой встрече `data/meetings/v-chem-pravda-brat.json`. Исходный текст, порядок и идентификаторы блоков сохранены. Старые сессии продолжают использовать свою копию встречи; новые получают обновлённые изображения.
 
 Отклонено: фото Declan Sun (i-XdgUWB2JI) — крупные логотипы на карандашах и чертеже.
+
+## Встреча «Новое начало»
+
+| Файл | Размер | Автор и источник | Права и обработка |
+|---|---|---|---|
+| `rozhdestvo-riga-winter.webp` | 1440×1080 | Lee Vilenski, *Snowed areas of Riga, Latvia (71806)*, 2024. [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Snowed_areas_of_Riga,_Latvia_(71806).jpg) | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Уменьшено с сохранением пропорций и перекодировано в WebP. Подготовленный файл распространяется по той же лицензии. |
+| `rozhdestvo-bassano-shepherds.webp` | 1120×1463 | Якопо Бассано, *The Annunciation to the Shepherds*, вероятно 1555–1560. National Gallery of Art, Samuel H. Kress Collection, 1939.1.126. [Карточка музея](https://www.nga.gov/artworks/267-annunciation-shepherds) | Музей указывает, что изображение находится в общественном достоянии. Уменьшенная копия через IIIF, перекодирована в WebP. |
+| `rozhdestvo-giorgione-nativity.webp` | 960×420 | Джорджоне, *The Adoration of the Shepherds*, 1505–1510. National Gallery of Art, Samuel H. Kress Collection, 1939.1.289. [Карточка музея](https://www.nga.gov/artworks/432-adoration-shepherds) | Музей указывает, что изображение находится в общественном достоянии. Кадр 960×420 с позиции (0, 355) из музейной копии 960×785, перекодирован в WebP. |
+
+Где используются (`content/meetings/radost-rozhdestva.json`):
+- `rozhdestvo-riga-winter.webp` — блок `rr1-riga` (вступление), подпись: «Фото Lee Vilenski · CC BY-SA 4.0 · уменьшено, WebP · /media/CREDITS.md».
+- `rozhdestvo-bassano-shepherds.webp` — блок `rr2-bassano` перед чтением Лк. 2:10–11.
+- `rozhdestvo-giorgione-nativity.webp` — обложка карточки в библиотеке (`meeting.cover`).

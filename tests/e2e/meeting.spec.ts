@@ -85,12 +85,13 @@ test('презентация: стрелки и кликер управляют 
 
 test('встреча от библиотеки до завершения', async ({ page: leader, browser, context }) => {
   await login(leader);
-  await expect(leader.locator('.mcard h3')).toHaveText('В чём правда, брат?');
+  const card = leader.locator('.mcard', { has: leader.getByRole('heading', { name: 'В чём правда, брат?', exact: true }) });
+  await expect(card).toHaveCount(1);
   // Обложка из public/media отдаётся сервером в production-сборке.
-  await expect.poll(() => leader.locator('.mcard-art img').evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth)).toBe(458);
+  await expect.poll(() => card.locator('.mcard-art img').evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth)).toBe(458);
   await shot(leader, '01-library');
 
-  await leader.click('button:has-text("Начать встречу")');
+  await card.getByRole('button', { name: 'Начать встречу' }).click();
   await leader.waitForURL(/\/lead\//);
   const code = leader.url().split('/').pop()!;
   await leader.click('.ws-top button:has-text("Начать встречу")');
@@ -254,7 +255,7 @@ test('встреча от библиотеки до завершения', async
 
 test('редактор: правка, автосохранение, экспорт и импорт', async ({ page }) => {
   await login(page);
-  await page.click('a[aria-label="Редактировать"]');
+  await page.click('a[aria-label="Редактировать"][href="/edit/v-chem-pravda-brat"]');
   await page.waitForURL(/\/edit\//);
   await page.locator('.ed-blk-head', { hasText: 'Вопросы для разогрева' }).click();
   const area = page.locator('.ed-blk.sel textarea').first();
